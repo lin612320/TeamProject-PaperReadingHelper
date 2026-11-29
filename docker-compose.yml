@@ -25,8 +25,6 @@ services:
       POSTGRES_USER: papermind
       POSTGRES_PASSWORD: papermind_dev
       TZ: Asia/Shanghai
-    ports:
-      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docs/契约/03-数据库表结构.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
@@ -41,8 +39,6 @@ services:
     image: redis:7-alpine
     container_name: papermind-redis
     command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -71,8 +67,6 @@ services:
       # 放宽到 30 秒（每次 15 秒），2026-11-18 实测可稳定返回
       APP_SEARCH_TIMEOUT_SECONDS: ${APP_SEARCH_TIMEOUT_SECONDS:-30}
       AI_SERVICE_URL: http://ai-service:8000
-    ports:
-      - "8080:8080"
     volumes:
       - uploads:/app/uploads
     healthcheck:
