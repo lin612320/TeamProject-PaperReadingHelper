@@ -1,46 +1,48 @@
-﻿# Bug List（Alpha + Beta）
+# Bug List（Alpha + Beta）
 
-> P7 李义朋 · [#25](https://github.com/lin612320/TeamProject-PaperReadingHelper/issues/25) · **v1.11 · 2026-11-27** · 测试版本 `master`（容器化）
+> P7 李义朋 · [#25](https://github.com/lin612320/TeamProject-PaperReadingHelper/issues/25) · **v1.12 · 2026-11-29** · 测试版本 `master`（容器化）
 > 版式：概览表（5 列，一屏可读）+ 每条明细分块。
-> **状态：30 条 · 已修复 24 · 不修复 1（BUG-012，接受风险）· 待修复 5**（BUG-020 契约待补、BUG-021 契约待升、BUG-025 隔离、BUG-030 检索无兜底、BUG-031 explain 实现待对齐）
+> **状态：32 条 · 已修复 26 · 不修复 1（BUG-012，接受风险）· 待修复 5**（BUG-020 契约待补、BUG-021 契约待升、BUG-030 检索无兜底、BUG-032 total 语义、BUG-033 前端无来源选择）
 > 分区：BUG-001～019 为 Alpha 段；**BUG-020～023 为 Beta 段**（2026-11-18 起，来自 P1 契约对账与用户视角自查）；**BUG-024~031 为 Beta 代码审查/实测项**（2026-11-23 起，Docker 起来后逐条实跑复核）
 
 ## 概览
 
-| 编号      | 级别  | 归属        | 状态        | 一句话                                                                   |
-| ------- | --- | --------- | --------- | --------------------------------------------------------------------- |
-| BUG-001 | S0  | P3        | 已修复       | 上传页没有上传动作                                                             |
-| BUG-002 | S1  | P4        | 已修复       | 响应泄露磁盘绝对路径                                                            |
-| BUG-003 | S1  | P4        | 已修复       | 上传响应字段不符契约                                                            |
-| BUG-004 | S1  | P4        | 已修复       | `.pdf` 后缀 + docx 内容被入库（回归）                                            |
-| BUG-005 | S2  | P4        | 已修复       | 超 50MB 返回 5000 而非 1003                                                |
-| BUG-006 | S1  | P4        | 已修复       | 页数/切片数写死 15/128                                                       |
-| BUG-007 | S1  | P4        | 已修复       | 无访问日志                                                                 |
-| BUG-008 | S1  | P4        | 已修复       | 解析失败原因只写 `unknown error`                                              |
-| BUG-009 | S2  | P4 + P7   | 已修复       | `.docx` 后缀被接口接受                                                       |
-| BUG-010 | S0  | P4        | 已修复       | 解析超时（25s 上限 vs 实际 60s+）                                               |
-| BUG-011 | S2  | P4        | 已修复       | 上传时间早 8 小时                                                            |
-| BUG-012 | S1  | P6（主）/ P5 | 不修复（接受风险） | 容器无模型，解析必失败（且假健康）                                                     |
-| BUG-013 | S1  | P6        | 已修复       | nginx 不认 `.mjs`，阅读页白屏                                                 |
-| BUG-015 | S2  | P4        | 已修复       | `file_path` 存绝对路径，换环境读不到                                              |
-| BUG-016 | S1  | P4        | 已修复       | `apiKey` 未转发，用户 Key 不生效                                               |
-| BUG-017 | S1  | P4        | 已修复       | `/api/search` 降级时缺 `degraded` / `cached` 标记，前端无法区分“没结果”与“网断了”         |
-| BUG-018 | S2  | P6        | 已修复 | 检索命中缓存时 `message` 里的更新时间用 UTC，比北京时间慢 8 小时                             |
-| BUG-019 | S0  | P6        | 已修复 | `chunks.bbox_mode` 列未创建，`RAG.py` 查询报错 → `/api/qa/ask` 全部 3001，问答主链不可用 |
-| BUG-020 | S2  | P4        | 待修复 | `papers` 列表/详情返回字段与契约不一致（缺 3、多 2） |
-| BUG-021 | S1  | P4        | 已修代码（契约待升） | 检索超时 10s 与实测 9.19s 冲突，检索必然降级 |
-| BUG-022 | S2  | P5        | 已修复 | `citations` 缺 `readingOrder`（契约 1.3.0 已冻结） |
-| BUG-023 | S2  | P1（契约）  | 已修复 | `bboxMode` 按版面类型定值，与 B03 验收互斥（文档矛盾） |
-| BUG-024 | S1  | P4        | 已修复 | `/api/explain` 不校验论文归属，跨用户读到他人标题与正文片段 |
-| BUG-025 | S1  | P6        | 待修复（归属已定，删端口发布） | `ai-service:8000` 对外发布且 `/internal/*` 无鉴权，绕过 backend 校验 |
-| BUG-026 | S2  | P4        | 已修复 | `UserContext` 未设置时静默回退 user 1，开 enforce 后变越权 |
-| BUG-027 | S1  | P6        | 已修复 | `chunks.reading_order` 无建列语句，#81 写入永不落库 |
-| BUG-028 | S0  | P6        | 已修复 | 存量库没跑 1.1.0 迁移，`users` 表不存在，注册/登录全 500 |
-| BUG-029 | S2  | P4        | 已修复 | 数据库异常被错报成 4001 `STORAGE_ERROR`（文件存储失败） |
-| BUG-030 | S1  | P4        | 待修复（P1 擅自改过，已撤回） | 检索只有 arXiv 一源且无兜底，arXiv 一限流整条检索变空列表 |
-| BUG-031 | S2  | P4 / P2   | 待修复（explain 实现待改） | 超时预算与文案不一致：前端划词 15s<后端25s；3002 文案写>30s 实际25s |
+| 编号      | 级别  | 归属        | 状态               | 一句话                                                                   |
+| ------- | --- | --------- | ---------------- | --------------------------------------------------------------------- |
+| BUG-001 | S0  | P3        | 已修复              | 上传页没有上传动作                                                             |
+| BUG-002 | S1  | P4        | 已修复              | 响应泄露磁盘绝对路径                                                            |
+| BUG-003 | S1  | P4        | 已修复              | 上传响应字段不符契约                                                            |
+| BUG-004 | S1  | P4        | 已修复              | `.pdf` 后缀 + docx 内容被入库（回归）                                            |
+| BUG-005 | S2  | P4        | 已修复              | 超 50MB 返回 5000 而非 1003                                                |
+| BUG-006 | S1  | P4        | 已修复              | 页数/切片数写死 15/128                                                       |
+| BUG-007 | S1  | P4        | 已修复              | 无访问日志                                                                 |
+| BUG-008 | S1  | P4        | 已修复              | 解析失败原因只写 `unknown error`                                              |
+| BUG-009 | S2  | P4 + P7   | 已修复              | `.docx` 后缀被接口接受                                                       |
+| BUG-010 | S0  | P4        | 已修复              | 解析超时（25s 上限 vs 实际 60s+）                                               |
+| BUG-011 | S2  | P4        | 已修复              | 上传时间早 8 小时                                                            |
+| BUG-012 | S1  | P6（主）/ P5 | 不修复（接受风险）        | 容器无模型，解析必失败（且假健康）                                                     |
+| BUG-013 | S1  | P6        | 已修复              | nginx 不认 `.mjs`，阅读页白屏                                                 |
+| BUG-015 | S2  | P4        | 已修复              | `file_path` 存绝对路径，换环境读不到                                              |
+| BUG-016 | S1  | P4        | 已修复              | `apiKey` 未转发，用户 Key 不生效                                               |
+| BUG-017 | S1  | P4        | 已修复              | `/api/search` 降级时缺 `degraded` / `cached` 标记，前端无法区分“没结果”与“网断了”         |
+| BUG-018 | S2  | P6        | 已修复              | 检索命中缓存时 `message` 里的更新时间用 UTC，比北京时间慢 8 小时                             |
+| BUG-019 | S0  | P6        | 已修复              | `chunks.bbox_mode` 列未创建，`RAG.py` 查询报错 → `/api/qa/ask` 全部 3001，问答主链不可用 |
+| BUG-020 | S2  | P4        | 待修复              | `papers` 列表/详情返回字段与契约不一致（缺 3、多 2）                                     |
+| BUG-021 | S1  | P4        | 已修代码（契约待升）       | 检索超时 10s 与实测 9.19s 冲突，检索必然降级                                          |
+| BUG-022 | S2  | P5        | 已修复              | `citations` 缺 `readingOrder`（契约 1.3.0 已冻结）                            |
+| BUG-023 | S2  | P1（契约）    | 已修复              | `bboxMode` 按版面类型定值，与 B03 验收互斥（文档矛盾）                                   |
+| BUG-024 | S1  | P4        | 已修复              | `/api/explain` 不校验论文归属，跨用户读到他人标题与正文片段                                 |
+| BUG-025 | S1  | P6        | 已修复              | `ai-service:8000` 对外发布且 `/internal/*` 无鉴权，绕过 backend 校验               |
+| BUG-026 | S2  | P4        | 已修复              | `UserContext` 未设置时静默回退 user 1，开 enforce 后变越权                          |
+| BUG-027 | S1  | P6        | 已修复              | `chunks.reading_order` 无建列语句，#81 写入永不落库                               |
+| BUG-028 | S0  | P6        | 已修复              | 存量库没跑 1.1.0 迁移，`users` 表不存在，注册/登录全 500                                |
+| BUG-029 | S2  | P4        | 已修复              | 数据库异常被错报成 4001 `STORAGE_ERROR`（文件存储失败）                                |
+| BUG-030 | S1  | P4        | 待修复 | 检索只有 arXiv 一源且无兜底，arXiv 一限流整条检索变空列表                                   |
+| BUG-031 | S2  | P4 / P2   | 已修复              | 超时预算与文案不一致：前端划词 15s<后端25s；3002 文案写>30s 实际25s                          |
+| BUG-032 | S2  | P4        | 待修复              | 检索 `total` 语义不一致：单源=上游匹配数（104302/17479634），合并/回落=本次条数（20）             |
+| BUG-033 | S2  | P2        | 待修复（需求缺口）        | 检索页来源下拉只有 arXiv：后端已支持 `openalex`/`all`，前端无入口，多源能力用户不可达                |
 
-**统计**：30 条 · 已修复 24 · 不修复 1（BUG-012，接受风险）· 待修复 5
+**统计**：32 条 · 已修复 26 · 不修复 1（BUG-012，接受风险）· 待修复 5
 
 级别：**S0** 主链断（演示走不通）· **S1** 验收不达标 · **S2** 体验或契约一致性
 （S = Severity，与分工编号 P1–P7 区分；归属列的 P3/P4 才是人）
@@ -271,7 +273,7 @@
 
 ---
 
-### BUG-022 · citations 缺 readingOrder，契约 1.3.0 新增字段未实现（S2 · P5 （S2 · P5 · 已修复 · 2026-11-27 回归）
+### BUG-022 · citations 缺 readingOrder，契约 1.3.0 新增字段未实现（S2 · P5 · 已修复 · 2026-11-27 回归）
 
 > **回归（2026-11-27）**：`citations[]` 已含 `readingOrder` 字段（paper 70 响应验证，值可为 `null`）；B13-02 ① 通过。
 
@@ -300,37 +302,49 @@
 
 ---
 
-### BUG-024 · `/api/explain` 不校验论文归属，跨用户可读到他人标题与正文片段（S1 · P4 （S1 · P4 · 已修复 · 2026-11-27 回归）
+### BUG-024 · `/api/explain` 不校验论文归属，跨用户可读到他人标题与正文片段（S1 · P4 · 已修复 · 2026-11-27 回归）
 
 > **回归（2026-11-27）**：重建 backend 后，A 用 B 的 `paperId=69` 调 `/api/explain` → **HTTP 404 + 2001**；A 用自己的论文仍 200 正常；I-06 通过。
 
 - **发现**：2026-11-23 · P1 林子航 · 拉取 #74/#75 提交后代码审查
+
 - **现象**：`#75`（qa + explain + import 三处过滤）已提交 `098b4fc`，但**实际只做了 qa 与 import**：
+
   - `ExplainController.java` 全文**没有任何 `JdbcTemplate` / `UserContext` 引用**（逐行核对，零命中）
   - 它把前端传来的 `paperId` **原样转发**给 ai-service
   - `ai-service/app/routers/explain.py:38` → `select title from papers where id = %s`
   - `ai-service/app/routers/explain.py:53` → `select content from chunks where paper_id = %s` —— **两处都无 user 维度**
+
 - **可复现路径**：登录用户 A 在划词浮层里传 B 的 `paperId` → 走 `/api/explain` → ai-service 取 B 的标题与匹配到的 chunk 正文拼成上下文 → 译文/释义里带出 B 的论文内容
+
 - **违约点**：契约 1.3.0 `x-conventions.authz` 把**划词解释**明确列为 6 处之一，要求越权一律 **2001 / HTTP 404**，且「越权响应不得携带他人任何业务字段，连标题都不许回显」。当前实现把标题直接喂进模型，泄露面比回显更大
+
 - **根因**：`#75` 的验收是「三处过滤」，但 explain 这一处在 backend 侧没有库访问，容易被当成"无需过滤"跳过；真正的库访问在 ai-service，跨进程后没人认领
+
 - **修法（二选一，建议第 1 条）**：
+
   1. `ExplainController` 拿到 `paperId` 后先 `SELECT 1 FROM papers WHERE id = ? AND user_id = ?`，查不到直接抛 `PAPER_NOT_FOUND`（2001），再转发
   2. 或把 `userId` 一并传给 ai-service，由 `_load_context` 带 user 条件查
+
 - **附带**：不传 `paperId` 的划词（纯文本翻译）不受影响，**该路径不要一刀切成 401**
+
 - **实测确证（2026-11-24，容器内跑通）**：起 Docker 后建了一个探针账号 `probe_check_01`（id=2，名下 0 篇文献），拿它的令牌做两个对照：
 
-  | 请求 | 结果 | 是否符合契约 |
-  |---|---|---|
-  | `GET /api/papers`（用户 2） | `total=0` | ✅ 隔离生效 |
-  | `GET /api/papers/50`（用户 2 读用户 1 的论文） | **2001 / HTTP 404** | ✅ 隔离生效 |
+  | 请求                                       | 结果                                                                      | 是否符合契约   |
+  | ---------------------------------------- | ----------------------------------------------------------------------- | -------- |
+  | `GET /api/papers`（用户 2）                  | `total=0`                                                               | ✅ 隔离生效   |
+  | `GET /api/papers/50`（用户 2 读用户 1 的论文）     | **2001 / HTTP 404**                                                     | ✅ 隔离生效   |
   | `POST /api/explain` + `paperId=50`（用户 2） | **code=0 / HTTP 200**，返回的释义里写着「在**本文语境中**，它可能作为融合地理矢量与遥感影像的特征提取或决策模型组件」 | ❌ **越权** |
 
   第三行是关键：`id=50` 是用户 1 的《开放地理矢量与遥感影像的决策级融合……》，用户 2 名下没有任何文献，却拿到了由**别人的论文标题与正文**推出来的释义。**不是理论风险，是当场复现**。而同一批改造里 `papers` 三处都做对了，唯独 explain 漏掉——说明漏的原因是"忘了"，不是"不会"。
+
 - **关联**：`#75`、BUG-025
 
 ---
 
-### BUG-025 · `ai-service:8000` 对外发布且 `/internal/*` 无鉴权，可绕过 backend 全部校验（S1 · P6 · 待修复）
+### BUG-025 · `ai-service:8000` 对外发布且 `/internal/*` 无鉴权，可绕过 backend 全部校验（S1 · P6 · 已修复 · 2026-11-29 回归）
+
+> **回归（2026-11-29）**：`docker-compose.yml` 只发布 `8081:80`，`8000` 映射已注释、`5432`/`6379`/`8080` 已移除；实测四端口全部拒绝，`8081` 返回 200 且 `/api/papers` 经 nginx 反代可达。
 
 - **发现**：2026-11-23 · P1 林子航 · 审查多用户隔离时顺带核对部署面
 - **现象**：`docker-compose.yml` 里 `ai-service` 有 `ports: "8000:8000"`，而 `/internal/*`（parse / qa / explain / papers）**没有任何鉴权**，契约 02 也未约定内部令牌
@@ -340,37 +354,44 @@
   1. 去掉 `8000:8000` 发布，只让 compose 网络内可达（backend 走 `http://ai-service:8000` 不受影响）；调试需要时临时 `docker compose port`
   2. 或内部加共享令牌：compose 注入 `INTERNAL_TOKEN`，两边比对，缺失/不符回 3003
 - **顺带**：若保留发布，至少在 `docs/部署` 里写明"8000 不得暴露到公网"
-- **✅ 归属已定（2026-11-27 B10 站会后，P1 裁定）**：**归 P6 刘征，按方案 1 执行**——删掉 `docker-compose.yml` 的 `ports: - "8000:8000"`。
-  - **为什么是 P6 不是 P4**：「端口要不要对外发布」是部署编排问题，后端与 AI 服务代码一行都不用改；只有方案 2（内部令牌）才牵涉 P4，那是更重的选项，不符合"一行配置换掉一个 S1"的性价比
-  - **为什么是方案 1 不是方案 2**：后端本来就通过容器网络 `http://ai-service:8000` 调用，删掉宿主机映射对外零影响；调试需要时 `docker compose exec ai-service curl localhost:8000/internal/health` 一样能测
-  - **为什么不能再拖**：这是唯一还开着的 S1，也是唯一"一行配置就能关掉"的出口条件阻塞项
-  - **验收判据（P6 改完自己跑）**：`docker ps` 里 `papermind-ai` 的 PORTS 只剩 `8000/tcp`（不带 `0.0.0.0:`）；宿主机 `curl http://localhost:8000/internal/health` 应**连不通**，而 `curl http://localhost:8080/api/papers` 仍 200
 
 ---
 
-### BUG-026 · `UserContext` 未设置时静默回退 user 1，登录态切换后会变成越权而非报错（S2 · P4 · 已修复）
+### BUG-026 · `UserContext` 未设置时静默回退 user 1，登录态切换后会变成越权而非报错（S2 · P4 · 已修复 · 代码已改；默认未启用）
+
+> **注**：代码已修（`134d0e3`），但 compose 未设 `AUTH_ENFORCE`，默认仍不启用；I-08 实测无 token 仍 200，待部署开启后复测。
 
 - **发现**：2026-11-23 · P1 林子航 · 同上
+
 - **现象**：`UserContext.currentUserId()` 在 ThreadLocal 为空时**返回 `1L`**（`UserContext.java:16`），不抛异常、不打日志
+
 - **当前为何不出事**：`app.auth.enforce=${AUTH_ENFORCE:false}` 默认 false，未登录请求本来就该按用户 1 走，Alpha 存量的 12 篇也都在 user_id=1 名下，行为与改造前一致，**无回归**
+
 - **风险**：一旦把 `AUTH_ENFORCE` 打开（#72 注册登录落地后必然要开），任何漏过 JwtFilter 的请求（白名单 URI 精确匹配、加 context-path、`@Async` 线程、将来新增的路径）都会**静默变成用户 1**——不报错、不拦截，直接把别人的数据当自己的读
+
 - **附带**：`JwtFilter.shouldNotFilter` 用 `request.getRequestURI()` 精确比对 `/api/auth/register`、`/api/auth/login`，末尾带斜杠或前面有 context-path 时白名单失效，会把注册/登录也 401 掉
+
 - **修法**：
+
   1. 回退值改成"按配置"：`enforce=false` 时回退 1（保持兼容并 WARN 一行）；`enforce=true` 时直接抛 `AUTH_TOKEN_INVALID`（6002）
   2. 白名单改用 `endsWith` 或 `AntPathMatcher`
+
 - **判据**：`AUTH_ENFORCE=true` 后，不带 `Authorization` 头请求 `/api/papers` 必须回 **401 / 6002**，而不是返回用户 1 的列表
+
 - **修复**：`134d0e3`（11-24，P4）两条都照修法做了，逐行核对如下：
+
   - `UserContext.currentUserId()` 改为 ThreadLocal 为空时**抛 `BizException(AUTH_TOKEN_INVALID)`**，不再静默返回 1
   - `JwtFilter` 在 `enforce=false` 且无令牌时**显式** `UserContext.set(1L)` 并打一条 `WARN`（日志里能看见"按 legacy 用户 1 处理"），把隐式兜底摊到明面上
   - `shouldNotFilter` 改用 `getServletPath()` 并剥掉末尾斜杠，白名单不再被 `/api/auth/login/` 或 context-path 打穿
+
 - **实测核验（2026-11-24，Docker 起后补做）**：临时注入 `AUTH_ENFORCE=true` 重启 backend，逐条对判据：
 
-  | 请求 | 实测 | 契约要求 | 结论 |
-  |---|---|---|---|
-  | 无令牌 `GET /api/papers` | **6002 / HTTP 401** | 6002 / 401 | ✅ 通过 |
-  | 无令牌 `GET /api/auth/me` | **6002 / HTTP 401** | 6002 / 401 | ✅ 通过 |
-  | `POST /api/auth/login`（白名单） | 400（参数问题），**未被 401 挡** | 不应 401 | ✅ 通过 |
-  | `POST /api/auth/login/`（带尾斜杠） | 404「接口不存在」，**未被 401 挡** | 不应 401 | ✅ 通过 |
+  | 请求                            | 实测                      | 契约要求       | 结论   |
+  | ----------------------------- | ----------------------- | ---------- | ---- |
+  | 无令牌 `GET /api/papers`         | **6002 / HTTP 401**     | 6002 / 401 | ✅ 通过 |
+  | 无令牌 `GET /api/auth/me`        | **6002 / HTTP 401**     | 6002 / 401 | ✅ 通过 |
+  | `POST /api/auth/login`（白名单）   | 400（参数问题），**未被 401 挡**  | 不应 401     | ✅ 通过 |
+  | `POST /api/auth/login/`（带尾斜杠） | 404「接口不存在」，**未被 401 挡** | 不应 401     | ✅ 通过 |
 
   即：`AUTH_ENFORCE=true` 后，不再有任何请求会静默落到用户 1。**本单实测关闭。**（测完已把 `AUTH_ENFORCE` 恢复默认 false）
 
@@ -398,28 +419,35 @@
 ### BUG-028 · 存量库从未执行 1.1.0 迁移，`users` 表不存在 → 注册/登录全部 500（S0 · P6 · 已修复）
 
 - **发现**：2026-11-24 · P1 林子航 · 起 Docker 后实测 auth 链路
+
 - **现象**：
+
   - `docker compose exec postgres psql -c "\d users"` → **`relation "users" does not exist`**
   - `pg_constraint` 里查不到 `fk_papers_user` → 外键也没建
   - `POST /api/auth/register` → **HTTP 500，`{"code":4001,"message":"数据库访问异常"}`**
   - `POST /api/auth/login` → 同样 500 / 4001
+
 - **根因**：`docs/契约/03-数据库表结构.sql` 只挂载为 `docker-entrypoint-initdb.d/01-schema.sql`，**仅在数据目录为空时执行**；存量库（`papermind_pgdata` 卷）永远走不到。P6 另写了 `scripts/migrate-users-1.1.0.sql`，但**这个环境里没人跑过**——`#88`「存量库实测」关单了，实测的显然不是这台开发库
+
 - **影响**：**注册/登录完全不可用**（S0 级：Beta 出口条件「登录多用户」直接卡死）。而且前端 `#70` 路由守卫上线后会一片空白
+
 - **修复（2026-11-24 已执行）**：`Get-Content scripts/migrate-users-1.1.0.sql -Raw | docker compose exec -T postgres psql -U papermind -d papermind`，输出 `CREATE TABLE / INSERT 0 1 / setval 1 / UPDATE 0 / DO`，全部成功。迁移后实测：
 
-  | 步骤 | 结果 |
-  |---|---|
-  | `users` 表 | ✅ 建成，只有 `id=1 legacy`（`password_hash='!disabled'`，不可登录） |
-  | `fk_papers_user` | ✅ 外键存在（`contype=f`） |
+  | 步骤                        | 结果                                                                  |
+  | ------------------------- | ------------------------------------------------------------------- |
+  | `users` 表                 | ✅ 建成，只有 `id=1 legacy`（`password_hash='!disabled'`，不可登录）             |
+  | `fk_papers_user`          | ✅ 外键存在（`contype=f`）                                                 |
   | `POST /api/auth/register` | ✅ code=0，返回 token，`expiresAt=2026-11-25T07:41:35+08:00`，`user.id=2` |
-  | `GET /api/auth/me` 带令牌 | ✅ 200，返回 `id=2 / username / createdAt` |
-  | 重复注册同名 | ✅ **6003 / HTTP 400** |
-  | 正确密码登录 | ✅ 200 + token |
-  | 错误密码登录 | ✅ **6001 / HTTP 401** |
-  | 不存在用户登录 | ✅ **6001 / HTTP 401**（与密码错同一个码，防探测） |
+  | `GET /api/auth/me` 带令牌    | ✅ 200，返回 `id=2 / username / createdAt`                              |
+  | 重复注册同名                    | ✅ **6003 / HTTP 400**                                               |
+  | 正确密码登录                    | ✅ 200 + token                                                       |
+  | 错误密码登录                    | ✅ **6001 / HTTP 401**                                               |
+  | 不存在用户登录                   | ✅ **6001 / HTTP 401**（与密码错同一个码，防探测）                                 |
 
   `setval` 那步验证到位：legacy 占 id=1，新注册拿到 **id=2**，没有撞号。
+
 - **仍需做的事（流程，不是代码）**：
+
   1. 把「存量库要单独跑迁移」写进部署手册与出口条件检查单，**新环境起完必须核一次 `\d users`**
   2. 探针账号 `probe_check_01` 已删，`users` 里只剩 `legacy` 一行
   3. 建议在 `StartupChecker` 里加一条：启动时若 `users` 表缺失就 WARN 打印迁移命令（跟 BUG-019 的教训一致——缺列/缺表要能自检出来）
@@ -446,38 +474,21 @@
 
 ### BUG-030 · 检索只有 arXiv 一个源且无兜底：arXiv 一限流，整条检索就废成空列表（S1 · P4 · 待修复）
 
-- **发现**：2026-11-24 · P1 林子航 · 用户反馈「检索功能好像又坏了」
-- **现象**：`GET /api/search?keyword=attention` → **27.96 秒**后返回 `{"total":0,"degraded":true,"items":[]}`，提示「外部数据源不可用」。连之前能出缓存的 `attention` 都空了
-- **实测定位（容器内逐条打，不是猜的）**：
+- **发现/现象**：2026-11-24，`/api/search?keyword=attention` 27.96s 后返回 `total=0, degraded=true, items=[]`；arXiv 429，OpenAlex 正常。
+- **根因**：默认 `source=arxiv` 只查 arXiv，失败直接返回空，不换源；429 未识别、单次预算 30s 也放大了等待。
+- **已修复（11-28/29）**：
+  1. 429/403 识别为限流，快速失败（实测 0.39s）；
+  2. 单次请求封顶 8s；
+  3. `source=all` 并发双查 arXiv + OpenAlex，合并返回（`6e62084`）。
+- **未修复**：`source=arxiv`（前端默认）仍**不回落**，arXiv 429 时依旧空列表 + `degraded=true`。
+- **处置留档**：11-24 P1 曾擅自改 `ArxivClient/SearchController`（`5037cc6`），已整体回退。
+- **关联**：BUG-021、BUG-032、BUG-033、#76。
 
-  | 探测 | 结果 |
-  |---|---|
-  | `curl http://export.arxiv.org/...` | **301** → 跳 `https://`（0.12s） |
-  | `curl https://export.arxiv.org/...` | **429 Too Many Requests**（0.42s）← 出口 IP 被 arXiv 限流 |
-  | `curl https://api.openalex.org/works?...` | **200**（1.47s）← 另一个源活得好好的 |
-  | `/api/search?keyword=attention&source=openalex` | **200 / 1.66s / 真实结果** |
+### BUG-031 · 超时预算与错误码文案不一致：前端划词 15s < 后端 25s，`3002` 文案写「>30s」但 25s 触发（S2 · P4 / P2 · 已修复 · 契约 1.3.4）
 
-- **根因（三层，缺一层都不会这么难看）**：
-  1. **没有兜底**：`source` 默认 `arxiv`，OpenAlex 只在显式传 `source=openalex` 时才用。arXiv 一挂，接口就只会返空——`#76`（双源并发 + 结果合并）还没做，但连最朴素的"失败就换源"都没有
-  2. **429 被当成普通异常**：`fetchOnce` 对非 200 统一抛 `IllegalStateException`，`fetchWithRetry` 只捕 `HttpTimeoutException` / `IOException` → 限流时不重试（这点是对的）但上层也不知道"这是限流"
-  3. **预算死等**：`timeoutSeconds=30`，两次各 15 秒 → arXiv 不返回时用户干等半分钟才看到空列表
-- **建议修法（给 P4，参考做法，不是已落地的代码）**：
-  1. `ArxivClient` 对 429/403 单独抛一个可识别异常，**不进重试**（限流时重试只是把预算耗光）
-  2. `fetchWithRetry` 单次上限封顶 **8 秒** → 最坏 16 秒就交给兜底，不再卡 30 秒
-  3. `SearchController` 在 arXiv 失败后**回落 OpenAlex**：成功则 `degraded=false` 正常返回（契约字段不变），两源都失败才 `degraded=true`
-- **⚠️ 处置记录（2026-11-24，必须留档）**：P1 当时**擅自把上面三条改进了 `ArxivClient.java` 与 `SearchController.java` 并推送了 `5037cc6`**，违反了本项目自己定的规矩——「发现偏差不改代码，只记账（改代码归各模块负责人）」，而这两处是 **P4 的地盘**（`#76` 在他手上）。经用户指出后**已回退**：两个 Java 文件恢复到 `29288a0` 的原样，代码零改动，本条目回到「待修复」。此教训写在这里，不隐藏。
-  - 回退后 P1 试跑过的那版实测数据（4.99s 出真实结果）**不能作为验收证据**，因为代码已不在仓库里
-- **遗留（交给 `#76` 一起做）**：
-  1. 现在是"失败后串行回落"，`#76` 要的是**双源并发 + 结果合并**，届时本兜底可删
-  2. arXiv 限流是外部因素，长期要么加 `mailto`/合规 UA，要么接受"以 OpenAlex 为主源"
-  3. **顺带发现一处配置名不一致**：`docker-compose.yml` 注入 `APP_SEARCH_TIMEOUT_SECONDS`，而 `application.properties` 写的是 `${APP_SEARCH_TIMEOUT:10}`。现在能生效是靠 Spring 的宽松绑定拿环境变量覆盖了文件里的值，**两个名字并存，改一个不生效会很难查**，建议统一成 `APP_SEARCH_TIMEOUT_SECONDS` 并删掉 `application.properties` 里那句占位符
-- **关联**：BUG-021（上一轮超时预算问题）、`#76`
+> **回归（2026-11-29）**：`app.explain.timeout-seconds` 默认 12；`docker pause ai-service` 后 `/api/explain` 实测 **12.07 秒**返回 `3002`，前端 15 秒缓冲不再先撤。
 
----
-
-### BUG-031 · 超时预算与错误码文案不一致：前端划词 15s < 后端 25s，`3002` 文案写「>30s」但 25s 触发（S2 · P4 / P2 · 待修复 · 契约 1.3.4）
-
-> **进展（2026-11-27）**：契约 1.3.3 已修 `qa_ask_seconds` 30→25、`3002` 文案 >25s；契约 **1.3.4** 进一步把 `explain_seconds` 定为 **12s（后端硬上限）**、前端 15s（+3s 缓冲）。**代码 `app.explain.timeout-seconds` 仍是 25s，未对齐 12s → 本条保持待修复**，指 P4。
+> **进展**：契约 1.3.3 修正 `qa_ask_seconds` 25、`3002` 文案 >25s；1.3.4 定 `explain_seconds` 12s。11-28 `8b3f963` 代码对齐 12s；11-29 复测 **12.07s → 3002**，**已修复**。
 
 - **发现**：2026-11-26 · P7 李义朋 · 超时专项测试（故障注入）
 - **现象 1（前端预算偏小）**：`/reader` 划词翻译时，前端 `papers.js` 用 `AbortController` **15 秒**取消；后端 `ExplainController` 上限 **25 秒**。实测页面约 15s 弹「解释服务响应超时（>15s）」，而后端仍在跑，curl 25.04s 才返回 `3002`。
@@ -494,6 +505,38 @@
   2. 契约 `3002` 文案改为「AI 服务超时（>25s）」，或把实现上限调到文案一致（二选一，别两头不一致）。
 - **参考**：`frontend/src/api/papers.js`（15000/25000）、`ExplainController`（25s）、`QaController`（25s）、契约 `x-conventions.timeout`（`qa_ask_seconds: 30` / `upstream_ai_seconds: 25`）。
 - **证据**：`docs/beta/测试/超时专项测试汇总.md` §三.4 / §三.7、`docs/beta/测试/证据/补充-前端划词15s-2026-11-26.txt`。
+
+### BUG-032 · 检索 `total` 语义在单源与合并/回落路径不一致（S2 · P4 · 待修复）
+
+- **发现**：2026-11-29 · P7 李义朋 · 复测 BUG-030 时顺带发现
+- **现象**：`GET /api/search?keyword=attention&size=10`
+  - `source=arxiv` → `total=104302`、`items=10`
+  - `source=openalex` → `total=17479634`、`items=10`
+  - `source=all` → `total=20`、`items=10`
+- **根因**：`SearchController` 单源路径 `data.put("total", fetch.total)` 用的是**上游全库匹配数**；合并/回落路径 `int total = pool.size()` 用的是**本次拿到条数**。契约里 `total` 只写了 `{ type: integer }`，未定义口径。
+- **影响**：
+  - 前端「共找到 {{ total }} 条结果（当前显示前 10 条）」会显示 10 万/1700 万，但无分页，数字不可用于翻页；
+  - 当前前端只能选 `arxiv`，故 **openalex 的 17479634 用户暂时看不到**，属接口层隐患；一旦开放多源/全部，分页与总数都会不可信。
+- **期望**：契约定义 `total` 语义（建议统一为「本次可翻页总数」）；单源与合并路径对齐；或拆成 `total_matches` 与 `returned` 两个字段。
+- **证据**：2026-11-29 复测数据（`arxiv=104302` / `openalex=17479634` / `all=20`，`items` 均为 10）。
+- **归属依据**：两段代码均由 `6e62084`（2026-11-28，Linyuue / P4，`feat: 检索双源并发合并… #76`）引入，故**单一归属 P4**；契约 `total` 定义建议 P1 补，但不算共同负责人。
+
+### BUG-033 · 检索页来源下拉只有 arXiv，后端多源能力用户不可达（S2 · P2 · 待修复（需求缺口））
+
+- **发现**：2026-11-29 · P7 李义朋 · 复测 BUG-030 时确认
+- **现象**：
+  - 前端 `SearchView.vue` 的来源下拉**只有 arXiv**，`source = ref('arxiv')`，且不读 URL 参数；
+  - 后端 `GET /api/search` 已支持 `source=openalex`（返回 10 条）与 `source=all`（双源合并/回落，返回 20 条）；
+  - 用户在界面上没有任何入口切到 OpenAlex 或“全部”。
+- **依据/定性**：
+  - 契约 `01-api-contract.yaml` 只定义了 **API 参数** `source` 枚举（`arxiv/openalex/semanticscholar/crossref`，默认 arxiv），**未规定前端 UI**；
+  - GitHub #50–#101 中**没有**“前端来源选择”任务；#78（已关）正文只有一句备注「Alpha 没暴露：前端只开了 arXiv 选项」；
+  - 因此本条属**需求缺口/功能未实现**，不是契约偏差，也不是回归。
+- **影响**：
+  - arXiv 429/超时时，用户无法在界面切 OpenAlex，后端兜底在 UI 不可达（BUG-030 的用户侧表现）；
+  - #76 的双源能力实际不可用。
+- **期望**：来源下拉支持「全部 / arXiv / OpenAlex」（默认“全部”），或明确 Beta 不开放并在文档写“已知限制”。
+- **关联**：BUG-030、#76、#78。
 
 ---
 
@@ -513,3 +556,5 @@
 - BUG-028/029 为 2026-11-24 起 Docker 后实跑 auth 链路暴露：`users` 表根本没建（迁移没在本环境执行过），以及 DB 异常被映射成 4001 文件存储错误。**这两条只有真跑才会露出来，读代码读不出来**。
 - BUG-030 为 2026-11-24 用户报「检索又坏了」后定位：arXiv 把本机出口限流成 429，而系统只有一个源、没有兜底。**同一时间 OpenAlex 是好的**——所以问题不在网络，在"只押一个源"这个设计。**P1 曾擅自改代码，已回退，本条仍待 P4 修。**
 - BUG-031 为 Beta 执行期发现（2026-11-26）：前端划词 15s < 后端 25s、`3002` 文案 >30s 与实际 25s 不符；属超时一致性问题（S2）。
+- BUG-032 为 Beta 复测期发现（2026-11-29）：`total` 单源=上游匹配数、合并=本次条数，契约未定义；当前前端只用 arxiv，故列为接口隐患（S2）。
+- BUG-033 为 Beta 复测期发现（2026-11-29）：前端只有 arXiv、后端有 OpenAlex/all；属需求缺口（契约未规定 UI），非契约偏差。
