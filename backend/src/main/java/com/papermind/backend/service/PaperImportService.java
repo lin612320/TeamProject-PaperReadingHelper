@@ -19,11 +19,15 @@ import java.nio.file.Files;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Set;
 
 @Service
 public class PaperImportService {
 
     private static final Logger log = LoggerFactory.getLogger(PaperImportService.class);
+
+    private static final Set<String> ALLOWED_SOURCES =
+        Set.of("upload", "arxiv", "openalex", "semanticscholar", "crossref");
 
     private final JdbcTemplate jdbcTemplate;
     private final ParseService parseService;
@@ -91,7 +95,7 @@ public class PaperImportService {
         }
 
         String filename = (arxivId.isEmpty() ? "imported" : arxivId) + ".pdf";
-        String source = arxivId.isEmpty() ? "import" : "arxiv";
+        String source = resolveSource(text(meta.get("source")), arxivId);
 
         Long newId = jdbcTemplate.queryForObject(
             "INSERT INTO papers "
@@ -149,6 +153,14 @@ public class PaperImportService {
             log.warn("import download failed url={} err={}", url, e.toString());
             return null;
         }
+    }
+
+    private String resolveSource(String raw, String arxivId) {
+        String s = raw == null ? "" : raw.toLowerCase();
+        if (ALLOWED_SOURCES.contains(s)) {
+            return s;
+        }
+        return arxivId.isEmpty() ? "openalex" : "arxiv";
     }
 
     private String text(Object value) {
