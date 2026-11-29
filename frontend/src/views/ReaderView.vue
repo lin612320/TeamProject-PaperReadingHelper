@@ -761,13 +761,21 @@ function getSelectionContext() {
   return fullText.slice(start, end)
 }
 
+// 契约 1.3.0 x-conventions.explain_guard：空 / 长度 < 2 / 全是数字（含数字与标点）→ 不弹浮层、不发请求
+function isLowQualitySelection(text) {
+  const t = (text || '').trim()
+  if (!t) return true
+  if (t.length < 2) return true
+  return !/\p{L}/u.test(t)
+}
+
 function handleSelection() {
   if (explainLoading.value) return
 
   const sel = window.getSelection()
   const text = sel?.toString().trim() || ''
 
-  if (!text) {
+  if (isLowQualitySelection(text)) {
     explainBubbleVisible.value = false
     return
   }
@@ -794,6 +802,10 @@ function handleSelection() {
 }
 
 async function runExplain(mode) {
+  if (isLowQualitySelection(selectedText.value)) {
+    explainPanelVisible.value = false
+    return
+  }
   explainMode.value = mode
   explainLoading.value = true
   explainError.value = ''
