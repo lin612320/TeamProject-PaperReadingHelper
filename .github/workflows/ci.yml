@@ -1,6 +1,6 @@
-# PaperMind CI —— 三端构建（#90）
+# PaperMind CI —— 三端构建 + 单测 + 自检（#90 #91）
 # 触发：master push 与所有指向 master 的 PR。
-# 只做构建把关（编译/打包/装依赖），不做自动部署、不跑测试自检（那是 #91）。
+# 构建：编译/打包/装依赖；测试：后端单测 + ai-service 脚本自检。不做自动部署。
 name: CI
 
 on:
@@ -58,3 +58,39 @@ jobs:
       - name: 安装其余依赖
         working-directory: ai-service
         run: pip install -r requirements.txt
+
+  backend-test:
+    name: 后端单测
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: 运行单测
+        working-directory: backend
+        run: mvn -B test
+
+  ai-service-check:
+    name: AI 服务脚本自检
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: 安装自检依赖（pymupdf，不含 torch）
+        working-directory: ai-service
+        run: pip install pymupdf numpy
+      - name: 下载测试 PDF（check_chunker 需要 data/attention.pdf）
+        working-directory: ai-service
+        run: mkdir -p data && curl -L -o data/attention.pdf "https://arxiv.org/pdf/1706.03762.pdf"
+      - name: 运行切片自检
+        working-directory: ai-service
+        run: python scripts/check_chunker.py
+      - name: 运行 bbox 自检
+        working-directory: ai-service
+        run: python scripts/check_bbox.py
