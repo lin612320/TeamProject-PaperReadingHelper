@@ -595,6 +595,48 @@ def _order_page_blocks(page_blocks, layout):
     return [(block, index) for index, block in enumerate(ordered)]
 
 
+def _single_column_orders(layout, ordered_blocks):
+    """记录明确属于双栏带中某一栏的块；其余块不作精确判定。"""
+    if layout["layout"] != "double":
+        return {}
+
+    columns_by_block = {}
+    for band_index, band in enumerate(layout["bands"]):
+        if band["layout"] != "double" or band["gutter"] is None:
+            continue
+        gutter = band["gutter"]
+        for block in band["blocks"]:
+            bbox = _block_bbox(block)
+            if bbox is None:
+                continue
+            if bbox[2] <= gutter:
+                column = 0
+            elif bbox[0] >= gutter:
+                column = 1
+            else:
+                continue
+            columns_by_block[id(block)] = (band_index, column)
+
+    return {
+        order: columns_by_block[id(block)]
+        for block, order in ordered_blocks
+        if id(block) in columns_by_block
+    }
+
+
+def _pieces_in_one_column(pieces, columns_by_order):
+    """含重叠在内，每个来源段都必须有坐标且属于同一带的同一栏。"""
+    if not pieces:
+        return False
+    columns = set()
+    for _text, bbox, order in pieces:
+        column = columns_by_order.get(order)
+        if bbox is None or column is None:
+            return False
+        columns.add(column)
+    return len(columns) == 1
+
+
 def build_chunks(blocks):
     """把文字块列表切成 chunk 列表。
 
@@ -642,6 +684,7 @@ def build_chunks(blocks):
         # 2. #81：按 (band, column, y0, x0) 排本页块；单栏页保持原顺序
         page_layout = build_page_layout(page_blocks)
         ordered_blocks = _order_page_blocks(page_blocks, page_layout)
+        columns_by_order = _single_column_orders(page_layout, ordered_blocks)
 
         # 3. 把 block 拆成段落，每个段落继承所在块的 bbox 和 reading_order
         paragraphs = [
@@ -708,7 +751,8 @@ def build_chunks(blocks):
             bbox = _union_bbox(content_bboxes)
             reading_order = content_pieces[0][2] if content_pieces else None
 
-            # 双栏页 / 跨栏 chunk 只能给整段框，老实标 block
+            # 双栏中仅在所有来源块（含重叠）明确属于同一栏时标 precise。
+            # 其他情况保留完整并集和 block，避免引用文本落到框外。
             left = any(
                 piece_bbox[2] <= 0.52
                 and piece_bbox[2] - piece_bbox[0] >= COLUMN_MIN_BLOCK_WIDTH
@@ -721,6 +765,8 @@ def build_chunks(blocks):
             )
             if bbox is None:
                 bbox_mode = None
+            elif _pieces_in_one_column(content_pieces, columns_by_order):
+                bbox_mode = "precise"
             elif document_double_column or page_double_column or (left and right):
                 bbox_mode = "block"
             else:
