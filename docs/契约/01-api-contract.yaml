@@ -1,9 +1,15 @@
 openapi: 3.0.3
 info:
   title: PaperMind API
-  version: 1.3.4-frozen
+  version: 1.3.5-frozen
   description: |
-    PaperMind 论文阅读助手接口契约（**1.3.4 于 2026-11-27 冻结：explain 后端上限降到 12 秒、前端 15 秒**；1.3.3 于 2026-11-27 冻结：超时文案 30s→25s；1.3.2 于 2026-11-24 冻结：新增 5001 DATABASE_ERROR；1.3.1 于 2026-11-20 冻结：修正 bboxMode 语义；1.3.0 于 2026-11-17 由 P1 拍板冻结；沿用 1.0.0 的做法——先冻结、在例会向全员通报，**不等回执**。1.0.0 于 2026-10-24、1.1.0 于 2026-11-08、1.2.0 于 2026-11-10 冻结，变更须经 P1 并升版本号）。
+    PaperMind 论文阅读助手接口契约（**1.3.5 于 2026-12-01 冻结：补 total 语义、papers 字段按实现校正、检索超时改 30 秒**；1.3.4 于 2026-11-27 冻结：explain 后端上限降到 12 秒、前端 15 秒**；1.3.3 于 2026-11-27 冻结：超时文案 30s→25s；1.3.2 于 2026-11-24 冻结：新增 5001 DATABASE_ERROR；1.3.1 于 2026-11-20 冻结：修正 bboxMode 语义；1.3.0 于 2026-11-17 由 P1 拍板冻结；沿用 1.0.0 的做法——先冻结、在例会向全员通报，**不等回执**。1.0.0 于 2026-10-24、1.1.0 于 2026-11-08、1.2.0 于 2026-11-10 冻结，变更须经 P1 并升版本号）。
+
+    **1.3.5 包含**（一次清掉三条积压，均为"契约落后于实现"，不改代码）：
+
+    1. **`total` 语义写清**（BUG-032）：单源 = 源报告命中总数；双源合并 = 候选集大小（受 `size` 限制，两源口径不可比、**不加总**）。结论：**前端不得用 `total` 算精确页数**，展示写「约 N 条」
+    2. **`papers` 字段按实现校正**（BUG-020）：列表项**新增 `parseStatus`**、**不再返回** `doi`/`arxivId`/`externalUrl`；详情补 `fileSize`、`parseError`，并承接三个来源字段
+    3. **检索超时改 30 秒**（BUG-021）：整体预算 30 秒、单次 15 秒；原写 10 秒与实测（arXiv 单次 9.19 秒）不符，必然降级
 
     **1.3.4 包含**：`timeout.explain_seconds` 定为 **12 秒（后端上限）**、新增 `explain_frontend_seconds: 15`（前端 +3 秒缓冲），并把超时对齐原则改成一句话：**前端 abort 必须 ≥ 后端上限**。起因：1.3.3 判定「前端 15 秒先撤、后端照跑 25 秒」有误——实测前端 15 秒取消后后端仍在跑，25.04 秒才返回 3002，等于白烧一次模型调用（BUG-031 现象 1）。
 
@@ -313,7 +319,8 @@ paths:
         合规红线：只取**开放获取（OA）**全文链接；非 OA 只返回 `landingUrl`，禁止绕过付费墙。
 
         降级约定（必须有，校园网到境外接口不稳定）：
-        - 单次外部请求超时 **10 秒**即返回已拿到的结果，`data.degraded=true`，不得 500
+        - 检索整体预算 **30 秒**，单次外部请求 **15 秒**（1.3.5 更正；原写 10 秒与实测不符——arXiv 单次实测 9.19 秒，10 秒预算拆两次各 5 秒必然降级，见 BUG-021）
+        - 任一源取到结果即为可用；超过整体预算或全部失败时，返回已拿到的结果 + `data.degraded=true`，不得 500
         - 无任何结果又外部不可达时，返回空列表 + `data.degraded=true`
         - 命中 Redis 缓存（24 小时）时 `data.cached=true`
 
@@ -457,11 +464,18 @@ components:
             data:
               type: object
               properties:
-                total: { type: integer }
-                items:
-                  type: array
-                  items:
-                    $ref: "#/components/schemas/PaperMeta"
+                total:
+                  type: integer
+                  description: |
+                    **`total` 的语义（1.3.5 明确，BUG-032）**：
+
+                    - **单源查询**（`source=arxiv` 或 `source=openalex`）：该源报告的**命中总数**，
+                      可用于展示「约 N 条结果」
+                    - **双源合并**（`source=all`，或未指定时并发两源）：**合并后的候选集大小**，
+                      上限由 `size` 决定。两源的命中口径不可比（arXiv 是全库命中、OpenAlex 是相关度命中），
+                      因此**不做加总**
+                    - 结论：**`total` 不保证是全量命中数**。前端不得用它计算精确页数，
+                      展示时统一写「约 N 条」；是否有下一页以「本次返回条数是否等于 `size`」判断
                 degraded:
                   type: boolean
                   description: 外部数据源不可达或超时，返回的是部分结果或缓存（1.1.0 新增）
@@ -471,7 +485,13 @@ components:
 
     Paper:
       type: object
-      required: [id, title, pageCount, createdAt]
+      description: |
+        文献列表项。**1.3.5 按实现校正（BUG-020）**：
+
+        - 列表项**返回** `parseStatus`（前端列表页要显示解析状态，原契约漏写）
+        - 列表项**不返回** `doi` / `arxivId` / `externalUrl`（列表页不需要三个来源字段，
+          它们只在 `PaperDetail` 里返回）——原先契约把它们写在 `Paper` 里属于声明过头
+      required: [id, title, pageCount, parseStatus, createdAt]
       properties:
         id: { type: integer, format: int64, example: 1 }
         title:
@@ -483,17 +503,16 @@ components:
         pageCount:
           type: integer
           example: 15
+        parseStatus:
+          type: string
+          enum: [pending, parsing, ready, failed]
+          description: 解析状态（1.3.5 从 PaperDetail 上移到列表项）
         source:
           type: string
           description: 来源，本地上传为 upload；检索导入为 arxiv/openalex（Beta 启用）
           enum: [upload, arxiv, openalex, semanticscholar, crossref]
           default: upload
-        doi: { type: string, nullable: true }
-        arxivId: { type: string, nullable: true }
-        externalUrl:
-          type: string
-          nullable: true
-          description: 原文落地页（非 OA 时唯一可给的东西）
+        # 注意：doi / arxivId / externalUrl 已下移到 PaperDetail（1.3.5），列表项不再返回
         createdAt:
           type: string
           format: date-time
@@ -502,11 +521,26 @@ components:
       allOf:
         - $ref: "#/components/schemas/Paper"
         - type: object
+          description: |
+            **1.3.5 按实现补齐（BUG-020）**：详情比列表多 `doi` / `arxivId` / `externalUrl` /
+            `fileSize` / `parseError` / `chunkCount` 六项。原契约漏写 `fileSize` 与 `parseError`，
+            而 `parseError` 是前端展示解析失败原因所必需的。
           properties:
-            parseStatus:
+            doi: { type: string, nullable: true }
+            arxivId: { type: string, nullable: true }
+            externalUrl:
               type: string
-              enum: [pending, parsing, ready, failed]
-              description: 解析状态，pending/parsing 时不允许提问
+              nullable: true
+              description: 原文落地页（非 OA 时唯一可给的东西，1.3.5 从 Paper 下移至此）
+            fileSize:
+              type: integer
+              format: int64
+              nullable: true
+              description: 文件字节数（1.3.5 新增，实现已有）
+            parseError:
+              type: string
+              nullable: true
+              description: 解析失败原因；仅在 parseStatus=failed 时有值（1.3.5 新增，实现已有）
             chunkCount: { type: integer, example: 128 }
 
     Citation:
@@ -865,6 +899,30 @@ x-conventions:
           4. 问答仍为 25 / 25（实测三段一致，相等可接受）；若日后出现同样的「前端先撤」，前端提到 28 秒
           5. 实现改动归 P4：`app.explain.timeout-seconds` 由 25 改 **12**；前端不动（仍 15 秒）
           6. 取舍理由：划词是轻交互，12 秒拿不到就不该让用户继续等；早报错、早重试比干等 25 秒好
+      - version: 1.3.5-frozen
+        date: 2026-12-01
+        status: frozen（P1 拍板，站会通报）
+        note: |
+          **一次清掉三条"契约落后于实现"的积压，不改代码、不改字段名**（P4 提出语义不一致后当场对齐）：
+
+          1. **`total` 语义写清**（BUG-032）
+             · 单源（`source=arxiv` / `openalex`）：该源报告的**命中总数**
+             · 双源合并（`source=all` 或未指定）：**候选集大小**，上限由 `size` 决定；
+               两源命中口径不可比（arXiv 全库命中 vs OpenAlex 相关度命中），**不做加总**
+             · 前端**不得**用 `total` 算精确页数，展示统一写「约 N 条」；
+               是否有下一页以「返回条数是否等于 `size`」判断
+
+          2. **`papers` 字段按实现校正**（BUG-020）
+             · 列表项**新增 `parseStatus`**（列表页要用它显示解析状态，原契约漏写）
+             · 列表项**不再返回** `doi` / `arxivId` / `externalUrl`（三个来源字段下移到详情）
+             · 详情补 **`fileSize`**、**`parseError`**（后者是前端展示失败原因所必需）
+
+          3. **检索超时改 30 秒**（BUG-021）
+             · 原写「单次外部请求超时 10 秒」，与实测不符：arXiv 单次实测 **9.19 秒**，
+               而代码拆两次各 5 秒，**必然降级**
+             · 改为：整体预算 **30 秒**、单次尝试 **15 秒**；有结果即返回，超预算带 `degraded=true`
+
+          以上三条都是**文档改到与实现一致**，实现侧无需改动（代码早已按此行为运行）。
 
   # ↓↓↓ 1.3.0 新增：三条全队约定（#51 #52 #53） ↓↓↓
   auth:
