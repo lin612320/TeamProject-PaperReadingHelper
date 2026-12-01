@@ -596,10 +596,9 @@ def _order_page_blocks(page_blocks, layout):
 
 
 def _single_column_orders(layout, ordered_blocks):
-    """记录明确属于双栏带中某一栏的块；其余块不作精确判定。"""
+    """记录明确属于双栏带中某一栏的来源块。"""
     if layout["layout"] != "double":
         return {}
-
     columns_by_block = {}
     for band_index, band in enumerate(layout["bands"]):
         if band["layout"] != "double" or band["gutter"] is None:
@@ -616,25 +615,43 @@ def _single_column_orders(layout, ordered_blocks):
             else:
                 continue
             columns_by_block[id(block)] = (band_index, column)
-
-    return {
-        order: columns_by_block[id(block)]
-        for block, order in ordered_blocks
-        if id(block) in columns_by_block
-    }
+    return {order: columns_by_block[id(block)] for block, order in ordered_blocks
+            if id(block) in columns_by_block}
 
 
-def _pieces_in_one_column(pieces, columns_by_order):
-    """含重叠在内，每个来源段都必须有坐标且属于同一带的同一栏。"""
-    if not pieces:
-        return False
-    columns = set()
+def _dominant_column_bbox(pieces, columns_by_order):
+    """按不同来源块选主栏；返回 (框, 主栏块数, 全部块数)。
+
+    未知坐标、跨栏、跨带或平局时不选主栏。overlap 和拆段按来源块去重。
+    """
+    blocks = {}
     for _text, bbox, order in pieces:
         column = columns_by_order.get(order)
         if bbox is None or column is None:
-            return False
-        columns.add(column)
-    return len(columns) == 1
+            return None
+        blocks[order] = (column, bbox)
+    if not blocks or len({column[0] for column, _ in blocks.values()}) != 1:
+        return None
+    grouped = {0: [], 1: []}
+    for column, bbox in blocks.values():
+        grouped[column[1]].append(bbox)
+    if len(grouped[0]) == len(grouped[1]):
+        return None
+    dominant = 0 if len(grouped[0]) > len(grouped[1]) else 1
+    return _union_bbox(grouped[dominant]), len(grouped[dominant]), len(blocks)
+
+
+def _split_block_paragraphs(text):
+    """拆分并标记段落；同时供切片与离线诊断复用。"""
+    for raw in text.split("\n\n"):
+        paragraph = raw.strip()
+        if not paragraph:
+            status = "empty"
+        elif len(paragraph) <= 4 and paragraph.isdigit():
+            status = "short_numeric"
+        else:
+            status = "keep"
+        yield raw, paragraph, status
 
 
 def build_chunks(blocks):
@@ -690,7 +707,8 @@ def build_chunks(blocks):
         paragraphs = [
             (para, _block_bbox(block), order)
             for block, order in ordered_blocks
-            for para in block["text"].split("\n\n")
+            for _raw, para, status in _split_block_paragraphs(block["text"])
+            if status == "keep"
         ]
 
         # 4. 按 #18 的规则累积成 page_items：
@@ -701,14 +719,6 @@ def build_chunks(blocks):
         buffer_pieces = []
 
         for para, bbox, order in paragraphs:
-            para = para.strip()
-            if para == "":
-                continue
-
-            # 纯数字短块是页脚页码，丢掉
-            if len(para) <= 4 and para.isdigit():
-                continue
-
             # 单段超长：硬切
             while len(para) > TARGET_MAX:
                 if buffer_text != "":
@@ -751,8 +761,8 @@ def build_chunks(blocks):
             bbox = _union_bbox(content_bboxes)
             reading_order = content_pieces[0][2] if content_pieces else None
 
-            # 双栏中仅在所有来源块（含重叠）明确属于同一栏时标 precise。
-            # 其他情况保留完整并集和 block，避免引用文本落到框外。
+            # 双栏主栏按不同来源块计数（包含 overlap），满足 60% 时标 precise。
+            # 该框可能不覆盖少数栏内容，按 #83 字面要求保留这一行为。
             left = any(
                 piece_bbox[2] <= 0.52
                 and piece_bbox[2] - piece_bbox[0] >= COLUMN_MIN_BLOCK_WIDTH
@@ -763,11 +773,14 @@ def build_chunks(blocks):
                 and piece_bbox[2] - piece_bbox[0] >= COLUMN_MIN_BLOCK_WIDTH
                 for piece_bbox in content_bboxes
             )
-            if bbox is None:
+            dominant = _dominant_column_bbox(content_pieces, columns_by_order)
+            if dominant is not None:
+                bbox, dominant_count, total_count = dominant
+                bbox_mode = "precise" if dominant_count * 5 >= total_count * 3 else "block"
+            elif bbox is None:
                 bbox_mode = None
-            elif _pieces_in_one_column(content_pieces, columns_by_order):
-                bbox_mode = "precise"
-            elif document_double_column or page_double_column or (left and right):
+            elif (page_layout["layout"] == "double" or document_double_column
+                  or page_double_column or (left and right)):
                 bbox_mode = "block"
             else:
                 bbox_mode = "precise"
