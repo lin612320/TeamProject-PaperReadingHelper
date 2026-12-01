@@ -1,8 +1,13 @@
 <script setup>
 import { ref, reactive } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
+import { register } from '../api/auth'
+import { useAuth } from '../composables/useAuth'
+import { safeRedirect } from '../router'
 
 const router = useRouter()
+const route = useRoute()
+const { setAuth } = useAuth()
 
 const form = reactive({
   username: '',
@@ -38,7 +43,7 @@ function validateConfirmPassword() {
   return ''
 }
 
-function handleSubmit() {
+async function handleSubmit() {
   serverError.value = ''
   errors.username = validateUsername()
   errors.password = validatePassword()
@@ -46,10 +51,15 @@ function handleSubmit() {
   if (errors.username || errors.password || errors.confirmPassword) return
 
   submitting.value = true
-  setTimeout(() => {
+  try {
+    const data = await register(form.username.trim(), form.password)
+    setAuth(data)
+    router.push(safeRedirect(route.query.redirect))
+  } catch (error) {
+    serverError.value = error.message || '注册失败，请稍后重试'
+  } finally {
     submitting.value = false
-    router.push('/login')
-  }, 500)
+  }
 }
 </script>
 
