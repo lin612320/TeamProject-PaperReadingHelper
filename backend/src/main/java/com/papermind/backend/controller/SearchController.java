@@ -72,6 +72,9 @@ public class SearchController {
         if (keyword == null || keyword.trim().isEmpty()) {
             throw new BizException(ErrorCode.INVALID_PARAM);
         }
+        if (keyword.trim().length() > 200) {
+            throw new BizException(ErrorCode.INVALID_PARAM);
+        }
         if (page < 1 || size < 1 || size > 50) {
             throw new BizException(ErrorCode.INVALID_PARAM);
         }
