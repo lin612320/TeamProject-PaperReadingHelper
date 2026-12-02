@@ -936,384 +936,653 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="reader-layout">
-    <!--左侧：PDF 阅读区（P2 PDF.js 连续渲染）-->
-    <section class="pdf-panel">
-      <header class="reader-bar">
-        <RouterLink class="back-link" to="/library">← 返回文献列表</RouterLink>
-
-        <!-- #6 翻页 / 跳页 -->
-        <div v-if="pageCount" class="pdf-toolbar">
-          <button
-            class="tool-btn"
-            title="上一页"
-            :disabled="!canPrev"
-            @click="goToPage(currentPage - 1)"
+  <div class="reader-page">
+    <div class="container reader-container">
+      <div class="reader-frame">
+        <!-- 顶部工具条 -->
+        <div class="reader-chrome">
+          <RouterLink
+            class="chrome-btn"
+            to="/library"
+            title="返回文献列表"
+            aria-label="返回文献列表"
           >
-            ‹
-          </button>
+            ←
+          </RouterLink>
 
-          <input
-            v-model.number="pageInput"
-            class="page-input"
-            type="number"
-            min="1"
-            :max="pageCount"
-            aria-label="跳转页码"
-            @focus="editingPage = true"
-            @blur="commitPageInput"
-            @keyup.enter="commitPageInput"
-          />
-          <span class="page-total">/ {{ pageCount }}</span>
+          <span class="chrome-title">
+            <span class="chrome-tag">PDF</span>
+            {{ paper?.title || '未命名文献' }}
+          </span>
 
-          <button
-            class="tool-btn"
-            title="下一页"
-            :disabled="!canNext"
-            @click="goToPage(currentPage + 1)"
-          >
-            ›
-          </button>
-        </div>
-
-        <!-- #6 缩放 -->
-        <div v-if="pageCount" class="zoom-toolbar">
-          <button
-            class="tool-btn"
-            title="缩小"
-            :disabled="!canZoomOut"
-            @click="changeZoom(-ZOOM_STEP)"
-          >
-            −
-          </button>
-          <span class="zoom-value">{{ zoomPercent }}%</span>
-          <button
-            class="tool-btn"
-            title="放大"
-            :disabled="!canZoomIn"
-            @click="changeZoom(ZOOM_STEP)"
-          >
-            +
-          </button>
-        </div>
-      </header>
-
-      <p v-if="usingSample" class="sample-hint">
-        后端接口暂不可用，当前显示的是本地示例 PDF。
-      </p>
-
-      <!-- 文献元数据失败不阻塞 PDF -->
-      <p v-if="pageError && !pageLoading" class="meta-hint">
-        文献元数据加载失败：{{ pageError }}
-      </p>
-
-      <!-- PDF 渲染错误 -->
-      <div v-if="pdfErrorMessage" class="state-card error-card" role="alert">
-        <h2>打不开这份文献</h2>
-        <p>{{ pdfErrorMessage }}</p>
-        <button class="btn-retry" @click="loadDocument">重试</button>
-      </div>
-
-      <!-- 页面加载中占位 -->
-      <div v-else-if="pageLoading" class="state-card">
-        <p>正在加载文献信息…</p>
-      </div>
-
-      <!-- PDF 渲染中 / 完成 -->
-      <div v-else ref="scrollContainer" class="canvas-wrap" @scroll="handleScroll">
-        <p v-if="pdfLoading" class="loading-tip" role="status">
-          {{
-            zooming
-              ? '正在调整缩放…'
-              : pageCount
-                ? `正在渲染 ${renderedPages} / ${pageCount} 页…`
-                : '正在加载文档…'
-          }}
-        </p>
-
-        <div class="page-list" :class="{ 'zoom-overflow': zoomedIn }">
-          <div
-            v-for="n in pageCount"
-            :key="n"
-            :ref="(el) => setPageEl(n, el)"
-            class="page"
-            :class="{ 'page-flash': n === flashPageNumber }"
-          >
-            <canvas
-              :ref="(el) => setCanvasEl(n, el)"
-              class="pdf-canvas"
-              :class="{ 'is-rendered': n <= renderedPages }"
-            ></canvas>
-            <div :ref="(el) => setTextLayerEl(n, el)" class="text-layer"></div>
-            <!-- #41 引用 bbox 高亮层：百分比定位，随缩放/旋转页自动对齐 -->
-            <div
-              v-if="citationHighlight && citationHighlight.page === n"
-              :key="citationHighlight.key"
-              class="citation-highlight-layer"
-              aria-hidden="true"
+          <span v-if="pageCount" class="chrome-tools">
+            <button
+              class="tool"
+              type="button"
+              title="上一页"
+              :disabled="!canPrev"
+              @click="goToPage(currentPage - 1)"
             >
-              <div
-                class="citation-highlight"
-                :class="{ 'is-block': citationHighlight.mode === 'block' }"
-                :style="citationHighlight.style"
-              ></div>
-            </div>
-          </div>
-        </div>
+              ‹
+            </button>
 
-        <!-- 划词操作气泡 -->
-        <div
-          v-if="explainBubbleVisible"
-          class="explain-bubble"
-          :style="explainBubbleStyle"
-        >
-          <button class="explain-bubble-btn" @click.stop="runExplain('translate')">翻译</button>
-          <span class="explain-bubble-sep"></span>
-          <button class="explain-bubble-btn" @click.stop="runExplain('term')">解释</button>
-        </div>
+            <input
+              v-model.number="pageInput"
+              class="page-pill"
+              type="number"
+              min="1"
+              :max="pageCount"
+              inputmode="numeric"
+              title="输入页码后按回车跳转"
+              aria-label="跳转页码"
+              @focus="editingPage = true; $event.target.select()"
+              @blur="commitPageInput"
+              @keydown.enter.prevent="commitPageInput"
+            />
+            <span class="page-total">/ {{ pageCount }}</span>
 
-        <!-- 解释结果浮层 -->
-        <div
-          v-if="explainPanelVisible"
-          class="explain-panel"
-          :style="explainPanelStyle"
-          @click.stop
-        >
-          <div class="explain-panel-header">
-            <span class="explain-mode-tag">
-              {{ explainMode === 'translate' ? '翻译' : '术语解释' }}
-            </span>
-            <button class="explain-close-btn" @click.stop="closeExplainPanel" aria-label="关闭">×</button>
-          </div>
+            <button
+              class="tool"
+              type="button"
+              title="下一页"
+              :disabled="!canNext"
+              @click="goToPage(currentPage + 1)"
+            >
+              ›
+            </button>
 
-          <p v-if="explainTruncated" class="explain-truncated-hint">
-            选中文本超过 1000 字，已截断处理
-          </p>
+            <span class="chrome-divider"></span>
 
-          <div v-if="explainLoading" class="explain-loading">
-            <span class="spinner"></span>
-            <span>正在{{ explainMode === 'translate' ? '翻译' : '解释' }}…</span>
-          </div>
-
-          <div v-else-if="explainError" class="explain-error">
-            <p class="explain-error-text">{{ explainError }}</p>
-            <button class="btn-retry" @click.stop="retryExplain">重试</button>
-          </div>
-
-          <div v-else-if="explainResult" class="explain-result">
-            <p v-if="explainMode === 'translate'" class="explain-content">
-              {{ explainResult.translation }}
-            </p>
-            <p v-else class="explain-content">
-              {{ explainResult.explanation }}
-            </p>
-            <div class="explain-actions">
-              <button class="explain-copy-btn" @click.stop="copyExplainResult">
-                {{ explainCopied ? '已复制' : '复制' }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!--右侧：Q&A 侧栏-->
-    <section class="qa-sidebar">
-      <header class="qa-header">
-        <h2>问答</h2>
-        <p v-if="paper" class="paper-badge">{{ paper.title }}</p>
-
-        <!-- #59 引用框三态图例：线型即语义 -->
-        <div class="cite-legend" aria-label="引用框图例">
-          <span class="cite-legend-item" title="bboxMode=precise：黄色实线框，标出逐句精确范围">
-            <i class="cite-legend-swatch is-precise" aria-hidden="true"></i>
-            <span>实线：精确引用</span>
-          </span>
-          <span class="cite-legend-item" title="bboxMode=block：黄色虚线框，标出整段范围，不冒充逐句精确">
-            <i class="cite-legend-swatch is-block" aria-hidden="true"></i>
-            <span>虚线：整段范围</span>
-          </span>
-          <span class="cite-legend-item" title="bboxMode=null：没有 bbox 坐标，只跳到目标页并闪烁，不画框">
-            <i class="cite-legend-swatch is-flash" aria-hidden="true"></i>
-            <span>闪烁：仅跳页</span>
-          </span>
-        </div>
-      </header>
-
-      <!-- 聊天消息列表 -->
-      <div class="qa-messages" v-if="chatItems.length > 0">
-        <div
-          v-for="item in chatItems"
-          :key="item.id"
-          :class="['qa-message', `msg-${item.type}`, item.status === 'error' ? 'msg-error' : '']"
-        >
-          <template v-if="item.type === 'question'">
-            <div class="msg-bubble question-bubble">
-              <p>{{ item.text }}</p>
-            </div>
-          </template>
-
-          <template v-else-if="item.status === 'loading'">
-            <div class="msg-bubble answer-bubble loading-bubble">
-              <span class="spinner"></span>
-              <span>正在思考中，请耐心等待…</span>
-            </div>
-          </template>
-
-          <template v-else-if="item.status === 'error'">
-            <div class="msg-bubble answer-bubble error-bubble">
-              <p class="error-text">请求失败</p>
-              <p class="error-detail">{{ item.errorMessage }}</p>
+            <span class="zoom-group">
               <button
-                class="btn-retry"
-                :disabled="sending"
-                @click="handleRetry(item.questionText)"
+                class="tool"
+                type="button"
+                title="缩小"
+                :disabled="!canZoomOut"
+                @click="changeZoom(-ZOOM_STEP)"
               >
-                重试
+                −
               </button>
+              <span class="zoom-txt">{{ zoomPercent }}%</span>
+              <button
+                class="tool"
+                type="button"
+                title="放大"
+                :disabled="!canZoomIn"
+                @click="changeZoom(ZOOM_STEP)"
+              >
+                +
+              </button>
+            </span>
+          </span>
+        </div>
+
+        <div class="reader-body">
+          <!-- 左：页号导轨 -->
+          <nav v-if="pageCount" class="page-rail" aria-label="页码导航">
+            <button
+              v-for="n in pageCount"
+              :key="n"
+              type="button"
+              class="rail-page"
+              :class="{ 'is-current': n === currentPage }"
+              @click="goToPage(n)"
+            >
+              {{ n }}
+            </button>
+          </nav>
+
+          <!-- 中：PDF 画面 -->
+          <div ref="scrollContainer" class="page-stage" @scroll="handleScroll">
+            <p v-if="usingSample" class="stage-hint">
+              后端接口暂不可用，当前显示的是本地示例 PDF。
+            </p>
+            <p v-if="pageError && !pageLoading" class="stage-hint">
+              文献元数据加载失败：{{ pageError }}
+            </p>
+
+            <div v-if="pdfErrorMessage" class="stage-state is-error" role="alert">
+              <h2>打不开这份文献</h2>
+              <p>{{ pdfErrorMessage }}</p>
+              <button class="btn-retry" @click="loadDocument">重试</button>
             </div>
-          </template>
 
-          <template v-else>
-            <div class="msg-bubble answer-bubble">
-              <p class="answer-text">{{ item.text }}</p>
+            <div v-else-if="pageLoading" class="stage-state">
+              <p>正在加载文献信息…</p>
+            </div>
 
-              <div v-if="item.citations && item.citations.length > 0" class="citations">
-                <p class="citations-title">引用来源：</p>
+            <div v-else class="stage-inner">
+              <p v-if="pdfLoading" class="loading-tip" role="status">
+                {{
+                  zooming
+                    ? '正在调整缩放…'
+                    : pageCount
+                      ? `正在渲染 ${renderedPages} / ${pageCount} 页…`
+                      : '正在加载文档…'
+                }}
+              </p>
+
+              <div class="page-list" :class="{ 'zoom-overflow': zoomedIn }">
                 <div
-                  v-for="(cite, ci) in item.citations"
-                  :key="ci"
-                  class="citation-item"
+                  v-for="n in pageCount"
+                  :key="n"
+                  :ref="(el) => setPageEl(n, el)"
+                  class="page"
+                  :class="{ 'page-flash': n === flashPageNumber }"
                 >
-                  <button
-                    type="button"
-                    class="citation-page"
-                    :disabled="!pageCount || pdfLoading || !isValidPage(cite.page)"
-                    :title="`跳转到第 ${cite.page} 页`"
-                    @click="jumpToCitation(cite)"
+                  <canvas
+                    :ref="(el) => setCanvasEl(n, el)"
+                    class="pdf-canvas"
+                    :class="{ 'is-rendered': n <= renderedPages }"
+                  ></canvas>
+                  <div :ref="(el) => setTextLayerEl(n, el)" class="text-layer"></div>
+                  <!-- #41 引用 bbox 高亮层：百分比定位，随缩放/旋转页自动对齐 -->
+                  <div
+                    v-if="citationHighlight && citationHighlight.page === n"
+                    :key="citationHighlight.key"
+                    class="citation-highlight-layer"
+                    aria-hidden="true"
                   >
-                    第 {{ cite.page }} 页
-                  </button>
-                  <p class="citation-snippet">{{ cite.snippet }}</p>
+                    <div
+                      class="citation-highlight"
+                      :class="{ 'is-block': citationHighlight.mode === 'block' }"
+                      :style="citationHighlight.style"
+                    ></div>
+                  </div>
                 </div>
               </div>
             </div>
-          </template>
+
+            <!-- 划词操作气泡 -->
+            <div
+              v-if="explainBubbleVisible"
+              class="explain-bubble"
+              :style="explainBubbleStyle"
+            >
+              <button class="explain-bubble-btn" @click.stop="runExplain('translate')">翻译</button>
+              <span class="explain-bubble-sep"></span>
+              <button class="explain-bubble-btn" @click.stop="runExplain('term')">解释</button>
+            </div>
+
+            <!-- 解释结果浮层 -->
+            <div
+              v-if="explainPanelVisible"
+              class="explain-panel"
+              :style="explainPanelStyle"
+              @click.stop
+            >
+              <div class="explain-panel-header">
+                <span class="explain-mode-tag">
+                  {{ explainMode === 'translate' ? '翻译' : '术语解释' }}
+                </span>
+                <button class="explain-close-btn" @click.stop="closeExplainPanel" aria-label="关闭">×</button>
+              </div>
+
+              <p v-if="explainTruncated" class="explain-truncated-hint">
+                选中文本超过 1000 字，已截断处理
+              </p>
+
+              <div v-if="explainLoading" class="explain-loading">
+                <span class="spinner"></span>
+                <span>正在{{ explainMode === 'translate' ? '翻译' : '解释' }}…</span>
+              </div>
+
+              <div v-else-if="explainError" class="explain-error">
+                <p class="explain-error-text">{{ explainError }}</p>
+                <button class="btn-retry" @click.stop="retryExplain">重试</button>
+              </div>
+
+              <div v-else-if="explainResult" class="explain-result">
+                <p v-if="explainMode === 'translate'" class="explain-content">
+                  {{ explainResult.translation }}
+                </p>
+                <p v-else class="explain-content">
+                  {{ explainResult.explanation }}
+                </p>
+                <div class="explain-actions">
+                  <button class="explain-copy-btn" @click.stop="copyExplainResult">
+                    {{ explainCopied ? '已复制' : '复制' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右：问答 -->
+          <aside class="qa-panel" aria-label="AI 问答侧栏">
+            <div class="qa-top">
+              <span class="qa-badge" aria-hidden="true">AI</span>
+              <div class="qa-meta">
+                <strong>问答</strong>
+                <span>{{ paper?.title || '基于当前论文回答' }}</span>
+              </div>
+            </div>
+
+            <div class="qa-legend" aria-label="引用框图例">
+              <span class="cite-legend-item" title="bboxMode=precise：实线框，标出逐句精确范围">
+                <i class="cite-legend-swatch is-precise" aria-hidden="true"></i>
+                实线：精确引用
+              </span>
+              <span class="cite-legend-item" title="bboxMode=block：虚线框，标出整段范围">
+                <i class="cite-legend-swatch is-block" aria-hidden="true"></i>
+                虚线：整段范围
+              </span>
+              <span class="cite-legend-item" title="bboxMode=null：没有坐标，只跳到目标页并闪烁">
+                <i class="cite-legend-swatch is-flash" aria-hidden="true"></i>
+                闪烁：仅跳页
+              </span>
+            </div>
+
+            <div v-if="chatItems.length > 0" class="qa-body qa-messages" role="log" aria-live="polite">
+              <div
+                v-for="item in chatItems"
+                :key="item.id"
+                class="qa-message"
+                :class="`msg-${item.type}`"
+              >
+                <template v-if="item.type === 'question'">
+                  <div class="bubble bubble-user">
+                    <p>{{ item.text }}</p>
+                  </div>
+                </template>
+
+                <template v-else-if="item.status === 'loading'">
+                  <div class="bubble bubble-ai is-loading">
+                    <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span>正在思考中…</span>
+                  </div>
+                </template>
+
+                <template v-else-if="item.status === 'error'">
+                  <div class="bubble bubble-ai is-error">
+                    <p class="error-text">请求失败</p>
+                    <p class="error-detail">{{ item.errorMessage }}</p>
+                    <button
+                      class="btn-retry"
+                      :disabled="sending"
+                      @click="handleRetry(item.questionText)"
+                    >
+                      重试
+                    </button>
+                  </div>
+                </template>
+
+                <template v-else>
+                  <div class="bubble bubble-ai">
+                    <span class="ai-label">PAPERMIND AI</span>
+                    <p class="answer-text">{{ item.text }}</p>
+
+                    <div v-if="item.citations && item.citations.length > 0" class="citations">
+                      <div
+                        v-for="(cite, ci) in item.citations"
+                        :key="ci"
+                        class="cite"
+                      >
+                        <button
+                          type="button"
+                          class="cite-page"
+                          :disabled="!pageCount || pdfLoading || !isValidPage(cite.page)"
+                          :title="`跳转到第 ${cite.page} 页`"
+                          @click="jumpToCitation(cite)"
+                        >
+                          第 {{ cite.page }} 页
+                        </button>
+                        <p class="cite-snippet">{{ cite.snippet }}</p>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </div>
+
+            <div v-else class="qa-empty">
+              <p class="qa-empty-title">直接问这篇论文</p>
+              <p class="qa-empty-sub">答案会带上页码，点一下就能跳回原文。</p>
+            </div>
+
+            <div v-if="!isConfigured()" class="qa-notice">
+              尚未配置 API Key，
+              <RouterLink to="/settings">前往设置</RouterLink>
+            </div>
+
+            <div class="qa-form">
+              <textarea
+                ref="questionInput"
+                v-model="question"
+                class="qa-textarea"
+                rows="2"
+                placeholder="继续追问…"
+                :disabled="sending"
+                @keydown.enter.exact.prevent="handleSend"
+              ></textarea>
+              <button class="qa-send" type="button" :disabled="!canSend" @click="handleSend">
+                <span>{{ sending ? '发送中' : '发送' }}</span>
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M2.5 8h10M9 4.5 12.5 8 9 11.5"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
+            </div>
+          </aside>
         </div>
       </div>
-
-      <div v-else class="qa-empty">
-        <p>在下方输入问题，开始向 AI 提问这篇论文。</p>
-      </div>
-
-      <div v-if="!isConfigured()" class="qa-config-notice">
-        <span>尚未配置 API Key，</span>
-        <RouterLink to="/settings">前往设置</RouterLink>
-      </div>
-
-      <div class="qa-input-area">
-        <textarea
-          ref="questionInput"
-          v-model="question"
-          class="qa-textarea"
-          rows="2"
-          placeholder="输入你的问题…"
-          :disabled="sending"
-          @keydown.enter.exact.prevent="handleSend"
-        ></textarea>
-        <button
-          class="qa-send-btn"
-          :disabled="!canSend"
-          @click="handleSend"
-        >
-          {{ sending ? '发送中…' : '发送' }}
-        </button>
-      </div>
-    </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
-/*整体布局*/
-.reader-layout {
-  display: flex;
-  height: calc(100vh - 60px);
-  overflow: hidden;
-  background: #f1f5f9;
-}
+/* ============================================================
+   阅读器：深色机框 + 纸张页面 + 浅色问答栏
+   结构：chrome 工具条 / 页号导轨 / 画面 / 问答
+   ============================================================ */
 
-/* 左侧 PDF 面板*/
-.pdf-panel {
-  flex: 1;
-  min-width: 0;
+.reader-page {
+  /* 关键：把阅读器锁在导航下方，滚动只发生在中间的 page-stage；
+     否则内容会把 body 撑高，scrollContainer.scrollTo 失效、问答栏被拉长 */
+  position: fixed;
+  top: var(--nav-h);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 16px 0 18px;
+}
+
+.reader-container {
+  display: flex;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+
+.reader-frame {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-lg);
+  background: var(--paper);
+  box-shadow: var(--shadow-2);
+}
+
+/* ---------------- 顶部工具条 ---------------- */
+.reader-chrome {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  flex: none;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+}
+
+.chrome-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1;
+  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+
+.chrome-btn:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.chrome-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 40%;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chrome-tag {
+  flex: none;
+  padding: 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.1em;
+}
+
+.chrome-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--ink-3);
+}
+
+.chrome-tools .tool {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+
+.chrome-tools .tool:hover:not(:disabled) {
+  background: rgb(27 24 20 / 6%);
+  color: var(--ink);
+}
+
+.chrome-tools .tool:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+
+.page-pill {
+  width: 56px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10px;
+  text-align: center;
+  cursor: text;
+  outline: none;
+  appearance: textfield;
+  transition: border-color var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+
+.page-pill:hover {
+  border-color: var(--line-2);
+  background: var(--paper);
+}
+
+.page-pill:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px rgb(178 58 42 / 10%);
+}
+
+.page-pill::-webkit-outer-spin-button,
+.page-pill::-webkit-inner-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.page-total,
+.zoom-txt {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.zoom-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.zoom-txt {
+  min-width: 38px;
+  text-align: center;
+}
+
+.chrome-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--line);
+}
+
+/* ---------------- 主体三栏 ---------------- */
+.reader-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 44px minmax(0, 1fr) 340px;
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
 }
 
-.reader-bar {
+/* 页号导轨 */
+.page-rail {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 20px;
-  border-bottom: 1px solid #e2e8f0;
-  background: rgb(255 255 255 / 96%);
-  backdrop-filter: blur(6px);
-  flex-shrink: 0;
-}
-
-.back-link {
-  color: #2563eb;
-  font-size: 14px;
-  text-decoration: none;
-}
-
-.back-link:hover {
-  text-decoration: underline;
-}
-
-.page-info {
-  color: #64748b;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-.sample-hint {
-  margin: 0;
-  padding: 8px 20px;
-  border-bottom: 1px solid #fde68a;
-  background: #fffbeb;
-  color: #92400e;
-  font-size: 13px;
-  flex-shrink: 0;
-}
-
-.sample-hint code {
-  font-size: 12px;
-}
-
-.meta-hint {
-  margin: 0;
-  padding: 8px 20px;
-  border-bottom: 1px solid #fed7aa;
-  background: #fff7ed;
-  color: #9a3412;
-  font-size: 13px;
-  flex-shrink: 0;
-}
-
-.canvas-wrap {
-  position: relative;
-  flex: 1;
+  gap: 3px;
+  height: 100%;
+  min-height: 0;
+  padding: 12px 0;
   overflow-y: auto;
-  padding: 16px 0;
+  border-right: 1px solid var(--line);
+  background: var(--paper-deep);
+  scrollbar-width: none;
+}
+
+.page-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.rail-page {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 17px;
+  flex: none;
+  border-radius: 2px;
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: 8px;
+  line-height: 1;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+
+.rail-page:hover {
+  background: rgb(27 24 20 / 6%);
+  color: var(--ink-2);
+}
+
+.rail-page.is-current {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* 画面 */
+.page-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  min-height: 0;
+  padding: 22px 24px 30px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: radial-gradient(600px 300px at 50% -10%, #fbf6ea, var(--paper-deep) 72%);
+}
+
+.stage-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+.stage-hint {
+  margin-bottom: 12px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.stage-state {
+  margin: auto;
+  padding: 24px;
+  text-align: center;
+  color: var(--ink-3);
+}
+
+.stage-state h2 {
+  margin-bottom: 8px;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.stage-state p {
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.stage-state.is-error h2,
+.stage-state.is-error p {
+  color: var(--danger);
 }
 
 .loading-tip {
-  margin: 0 0 12px;
-  color: #64748b;
-  font-size: 14px;
+  margin-bottom: 12px;
+  color: var(--ink-3);
+  font-size: 12px;
   text-align: center;
 }
 
@@ -1321,8 +1590,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
-  padding: 0 12px;
+  gap: 18px;
+  width: 100%;
 }
 
 .page {
@@ -1334,16 +1603,26 @@ onBeforeUnmount(() => {
   display: block;
   max-width: 100%;
   height: auto;
-  border: 1px solid #e2e8f0;
-  border-radius: 4px;
+  /* 保留 1px 边框：text-layer / 高亮层都按「让开 1px」定位，去掉会错位 */
+  border: 1px solid var(--line);
   background: #fff;
-  box-shadow: 0 4px 16px rgb(15 23 42 / 6%);
+  box-shadow: 0 18px 44px -18px rgb(0 0 0 / 60%);
   opacity: 0;
   transition: opacity 0.15s ease-out;
 }
 
 .pdf-canvas.is-rendered {
   opacity: 1;
+}
+
+/* 放大超出面板时允许横向滚动；默认按宽度自适应 */
+.zoom-overflow {
+  width: max-content;
+  min-width: 100%;
+}
+
+.zoom-overflow .pdf-canvas {
+  max-width: none;
 }
 
 /* text layer：覆盖在 canvas 上，文字透明可选 */
@@ -1360,9 +1639,9 @@ onBeforeUnmount(() => {
 }
 
 .text-layer :deep(span) {
+  position: absolute;
   color: transparent !important;
   -webkit-text-fill-color: transparent !important;
-  position: absolute;
   white-space: pre;
   cursor: text;
   transform-origin: 0% 0%;
@@ -1376,423 +1655,306 @@ onBeforeUnmount(() => {
 }
 
 .text-layer :deep(::selection) {
-  background: rgb(59 130 246 / 30%);
+  background: rgb(178 58 42 / 28%);
 }
 
-/* ===== #41 / #59 引用 bbox 高亮层 ===== */
+/* ---------------- #41 / #59 引用高亮 ---------------- */
 .citation-highlight-layer {
   position: absolute;
   top: 1px;
   left: 1px;
+  z-index: 15;
   width: calc(100% - 2px);
   height: calc(100% - 2px);
-  z-index: 15;
   pointer-events: none;
 }
 
-/*
- * #59 三态视觉统一：
- *   精确（precise）= 实线框
- *   整段（block）  = 虚线框（线型区分语义，不靠换颜色）
- * 边框固定 2px CSS 像素、不加模糊阴影，50%/100%/200% 缩放下都不会糊；
- * 位置仍用百分比定位，随页面缩放自动对齐。
- */
+/* 三态只靠线型区分，不换颜色：precise 实线 / block 虚线 / null 闪页 */
 .citation-highlight {
-  --cite-accent: #f59e0b;
-  --cite-fill: rgb(245 158 11 / 16%);
-  --cite-ring: rgb(245 158 11 / 10%);
-
   position: absolute;
   box-sizing: border-box;
-  border: 2px solid var(--cite-accent);
-  border-radius: 3px;
-  background: var(--cite-fill);
-  box-shadow: 0 0 0 2px var(--cite-ring);
-  animation: citation-highlight-fade 2.6s ease-out forwards;
+  border: 2px solid var(--accent);
+  border-radius: 2px;
+  background: rgb(178 58 42 / 14%);
+  animation: citation-highlight-fade 2.8s ease-out forwards;
 }
 
-/* 双栏/复杂版面：bboxMode=block，同色虚线提示“整段范围” */
 .citation-highlight.is-block {
-  --cite-fill: rgb(245 158 11 / 10%);
-  --cite-ring: rgb(245 158 11 / 8%);
   border-style: dashed;
+  background: rgb(178 58 42 / 9%);
 }
 
 @keyframes citation-highlight-fade {
-  0% { opacity: 0; }
-  8% { opacity: 1; }
-  75% { opacity: 1; }
-  100% { opacity: 0; }
+  0% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
-/* bboxMode=null：契约要求“只跳页不画框”，这里只闪一下目标页 */
+/* bboxMode=null：契约要求「只跳页不画框」，这里只闪一下目标页 */
 .page-flash::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   z-index: 14;
-  border: 2px solid rgb(245 158 11 / 60%);
-  border-radius: 4px;
+  border: 2px solid rgb(178 58 42 / 60%);
+  border-radius: 2px;
   pointer-events: none;
   animation: page-flash-fade 1.1s ease-out forwards;
 }
 
-/* ===== #59 引用框图例 ===== */
-.cite-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-top: 8px;
-  color: #64748b;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.cite-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-
-.cite-legend-swatch {
-  flex-shrink: 0;
-  width: 16px;
-  height: 10px;
-  box-sizing: border-box;
-  border: 2px solid #f59e0b;
-  border-radius: 2px;
-  background: rgb(245 158 11 / 16%);
-}
-
-.cite-legend-swatch.is-block {
-  border-style: dashed;
-  background: rgb(245 158 11 / 10%);
-}
-
-.cite-legend-swatch.is-flash {
-  border-color: rgb(245 158 11 / 60%);
-  background: transparent;
-}
-
-
 @keyframes page-flash-fade {
-  0% { opacity: 0; }
-  15% { opacity: 1; }
-  100% { opacity: 0; }
+  0% {
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
-/* ===== #42 划词翻译气泡 ===== */
+/* ---------------- 划词气泡 / 解释浮层 ---------------- */
 .explain-bubble {
   position: absolute;
   z-index: 50;
   display: flex;
   align-items: center;
-  background: #1e293b;
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
   padding: 2px;
+  border-radius: 8px;
+  background: #1e2127;
+  box-shadow: 0 10px 26px -10px rgb(0 0 0 / 60%);
 }
 
 .explain-bubble-btn {
-  padding: 6px 14px;
-  border: none;
-  background: transparent;
-  color: #fff;
-  font-size: 13px;
-  cursor: pointer;
+  padding: 6px 13px;
   border-radius: 6px;
-  transition: background 0.15s;
+  color: #f0eadc;
+  font-size: 12px;
+  line-height: 1.2;
+  transition: background var(--dur-1) var(--ease);
 }
 
 .explain-bubble-btn:hover {
-  background: #334155;
+  background: rgb(255 255 255 / 10%);
 }
 
 .explain-bubble-sep {
   width: 1px;
-  height: 16px;
-  background: #475569;
+  height: 14px;
+  background: rgb(255 255 255 / 18%);
 }
 
-/* ===== #42 解释结果浮层 ===== */
 .explain-panel {
   position: absolute;
-  z-index: 50;
-  width: 340px;
-  max-width: calc(100% - 16px);
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  box-shadow: 0 8px 32px rgb(15 23 42 / 12%);
-  overflow: hidden;
+  z-index: 60;
+  width: min(340px, calc(100% - 24px));
+  padding: 12px 13px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
 }
 
 .explain-panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
-  border-bottom: 1px solid #f1f5f9;
+  gap: 10px;
+  margin-bottom: 8px;
 }
 
 .explain-mode-tag {
-  font-size: 13px;
-  font-weight: 600;
-  color: #2563eb;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  text-transform: uppercase;
 }
 
 .explain-close-btn {
-  border: none;
-  background: transparent;
-  font-size: 20px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--ink-3);
+  font-size: 14px;
   line-height: 1;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 0 4px;
 }
 
 .explain-close-btn:hover {
-  color: #475569;
+  background: var(--paper);
+  color: var(--ink);
 }
 
 .explain-truncated-hint {
-  margin: 0;
-  padding: 8px 14px;
-  font-size: 12px;
-  color: #b45309;
-  background: #fef3c7;
+  margin-bottom: 8px;
+  font-size: 10.5px;
+  color: var(--amber);
 }
 
 .explain-loading {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 18px 14px;
-  color: #64748b;
-  font-size: 14px;
-}
-
-.explain-error {
-  padding: 16px 14px;
-  text-align: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-3);
 }
 
 .explain-error-text {
-  margin: 0 0 12px;
-  font-size: 13px;
-  color: #dc2626;
-}
-
-.explain-result {
-  padding: 14px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--danger);
 }
 
 .explain-content {
-  margin: 0 0 12px;
-  font-size: 14px;
+  font-size: 12.5px;
   line-height: 1.7;
-  color: #1e293b;
+  color: var(--ink-2);
   white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 260px;
-  overflow-y: auto;
 }
 
 .explain-actions {
   display: flex;
   justify-content: flex-end;
-  border-top: 1px solid #f1f5f9;
-  padding-top: 10px;
+  margin-top: 8px;
 }
 
 .explain-copy-btn {
-  padding: 5px 14px;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  background: #f8fafc;
-  color: #475569;
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.15s;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--ink-3);
 }
 
 .explain-copy-btn:hover {
-  border-color: #93b4f5;
-  color: #2563eb;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
-/* ===== #6 翻页 / 缩放 ===== */
-.reader-bar {
-  flex-wrap: wrap;
-}
-
-.pdf-toolbar,
-.zoom-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.tool-btn {
-  min-width: 30px;
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  background: #fff;
-  color: #334155;
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-  transition: border-color 0.15s, color 0.15s;
-}
-
-.tool-btn:hover:not(:disabled) {
-  border-color: #93b4f5;
-  color: #2563eb;
-}
-
-.tool-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.page-input {
-  width: 52px;
-  height: 30px;
-  padding: 0 6px;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  font-size: 13px;
-  text-align: center;
-  outline: none;
-}
-
-.page-input:focus {
-  border-color: #2563eb;
-}
-
-/* 去掉 number 输入框的上下箭头，省出宽度 */
-.page-input::-webkit-outer-spin-button,
-.page-input::-webkit-inner-spin-button {
-  margin: 0;
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-.page-total,
-.zoom-value {
-  color: #64748b;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.zoom-value {
-  min-width: 42px;
-  text-align: center;
-}
-
-/* 放大超出面板宽度时允许横向滚动；默认仍按宽度自适应 */
-.canvas-wrap {
-  overflow: auto;
-}
-
-.page-list.zoom-overflow {
-  width: max-content;
-  min-width: 100%;
-}
-
-.page-list.zoom-overflow .pdf-canvas {
-  max-width: none;
-}
-
-/*共用状态卡片 */
-.state-card {
-  flex: 1;
+/* ---------------- 右侧问答栏 ---------------- */
+.qa-panel {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 36px 24px;
-}
-
-.state-card h2 {
-  margin: 0 0 8px;
-  color: #475569;
-  font-size: 18px;
-}
-
-.state-card p {
-  margin: 0 0 16px;
-  color: #94a3b8;
-  overflow-wrap: anywhere;
-}
-
-.error-card h2,
-.error-card p {
-  color: #dc2626;
-}
-
-.btn-retry {
-  display: inline-block;
-  padding: 8px 20px;
-  border: 0;
-  border-radius: 8px;
-  background: #2563eb;
-  color: white;
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.btn-retry:hover {
-  background: #1d4ed8;
-}
-
-.btn-retry:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/*右侧 Q&A 侧栏*/
-.qa-sidebar {
-  width: 400px;
-  min-width: 320px;
-  display: flex;
-  flex-direction: column;
-  background: white;
-  border-left: 1px solid #e2e8f0;
-}
-
-.qa-header {
-  padding: 14px 20px;
-  border-bottom: 1px solid #e2e8f0;
-  flex-shrink: 0;
-}
-
-.qa-header h2 {
-  margin: 0 0 4px;
-  font-size: 18px;
-  color: #1e293b;
-}
-
-.paper-badge {
-  font-size: 12px;
-  color: #64748b;
-  white-space: nowrap;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
 }
 
-.qa-messages {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px;
+.qa-top {
   display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 13px 15px;
+  border-bottom: 1px solid var(--line);
+}
+
+.qa-badge {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--serif);
+  font-size: 11px;
+}
+
+.qa-meta {
+  min-width: 0;
+}
+
+.qa-meta strong {
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+
+.qa-meta span {
+  display: block;
+  overflow: hidden;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qa-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  flex: none;
+  padding: 8px 15px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.cite-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.cite-legend-swatch {
+  width: 14px;
+  height: 7px;
+  border: 2px solid var(--accent);
+  border-radius: 1px;
+  background: rgb(178 58 42 / 14%);
+}
+
+.cite-legend-swatch.is-block {
+  border-style: dashed;
+  background: rgb(178 58 42 / 8%);
+}
+
+.cite-legend-swatch.is-flash {
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: legend-blink 1.6s ease-in-out infinite;
+}
+
+@keyframes legend-blink {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.qa-body {
+  display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 12px;
+  min-height: 0;
+  padding: 14px 15px;
+  overflow-y: auto;
 }
 
 .qa-message {
@@ -1807,243 +1969,330 @@ onBeforeUnmount(() => {
   justify-content: flex-start;
 }
 
-.msg-bubble {
-  max-width: 85%;
-  padding: 10px 14px;
-  border-radius: 12px;
-  font-size: 14px;
-  line-height: 1.6;
+.bubble {
+  max-width: 92%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.65;
 }
 
-.question-bubble {
-  background: #2563eb;
-  color: white;
-  border-bottom-right-radius: 4px;
+.bubble-user {
+  border-radius: 8px 8px 2px 8px;
+  background: var(--ink);
+  color: #f6f1e7;
 }
 
-.question-bubble p {
+.bubble-user p {
   margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.answer-bubble {
-  background: #f1f5f9;
-  color: #334155;
-  border-bottom-left-radius: 4px;
+.bubble-ai {
+  border: 1px solid var(--line);
+  border-radius: 8px 8px 8px 2px;
+  background: var(--paper);
+  color: var(--ink-2);
+}
+
+.bubble-ai.is-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-3);
+}
+
+.bubble-ai.is-error {
+  border-color: rgb(161 43 34 / 30%);
+  background: var(--danger-soft);
+}
+
+.ai-label {
+  display: block;
+  margin-bottom: 5px;
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.14em;
+  color: var(--accent);
 }
 
 .answer-text {
   margin: 0;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
-/* Loading 态 */
-.loading-bubble {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: #64748b;
+.typing {
+  display: inline-flex;
+  gap: 3px;
 }
 
-.spinner {
-  width: 16px;
-  height: 16px;
-  border: 2px solid #cbd5e1;
-  border-top-color: #2563eb;
+.typing i {
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-  flex-shrink: 0;
+  background: var(--ink-3);
+  animation: typing-blink 1.2s infinite;
 }
 
-@keyframes spin {
-  to { transform: rotate(360deg); }
+.typing i:nth-child(2) {
+  animation-delay: 0.2s;
 }
 
-/* 错误态 */
-.error-bubble {
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+.typing i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes typing-blink {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.citations {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 9px;
+}
+
+.cite {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  border-radius: 2px;
+  background: var(--surface);
+}
+
+.cite-page {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  transition: background var(--dur-1) var(--ease);
+}
+
+.cite-page:hover:not(:disabled) {
+  background: #ebd0c7;
+}
+
+.cite-page:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.cite-snippet {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 10.5px;
+  font-style: italic;
+  line-height: 1.55;
+  color: var(--ink-3);
 }
 
 .error-text {
-  margin: 0 0 4px;
-  color: #dc2626;
+  margin: 0 0 3px;
+  color: var(--danger);
   font-weight: 600;
 }
 
 .error-detail {
-  margin: 0 0 10px;
-  font-size: 12px;
-  color: #ef4444;
-}
-
-.error-bubble .btn-retry {
-  font-size: 13px;
-  padding: 6px 16px;
-}
-
-/* 引用列表 */
-.citations {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid #e2e8f0;
-}
-
-.citations-title {
   margin: 0 0 8px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #64748b;
-}
-
-.citation-item {
-  margin-bottom: 8px;
-  padding: 8px 10px;
-  background: #f8fafc;
-  border-radius: 6px;
-  border-left: 3px solid #2563eb;
-}
-
-.citation-item:last-child {
-  margin-bottom: 0;
-}
-
-.citation-page {
-  display: inline-block;
-  margin-bottom: 4px;
-  padding: 2px 9px;
-  border: 1px solid #bfdbfe;
-  border-radius: 999px;
-  background: #eff6ff;
-  color: #2563eb;
   font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-
-.citation-page:hover:not(:disabled) {
-  border-color: #93c5fd;
-  background: #dbeafe;
-  text-decoration: underline;
-}
-
-.citation-page:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-
-.citation-snippet {
-  margin: 0;
-  font-size: 12px;
-  color: #475569;
   line-height: 1.5;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
 }
 
-/* 空状态 */
 .qa-empty {
-  flex: 1;
   display: flex;
+  flex: 1;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   padding: 24px;
   text-align: center;
-  color: #94a3b8;
-  font-size: 14px;
 }
 
-/* 未配置 API Key 提示 */
-.qa-config-notice {
-  padding: 8px 16px;
-  background: #fffbeb;
-  border-top: 1px solid #fde68a;
-  color: #92400e;
-  font-size: 13px;
-  flex-shrink: 0;
+.qa-empty-title {
+  font-family: var(--serif);
+  font-size: 15px;
+  color: var(--ink-2);
 }
 
-.qa-config-notice a {
-  color: #2563eb;
-  text-decoration: none;
-  font-weight: 600;
+.qa-empty-sub {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-3);
 }
 
-.qa-config-notice a:hover {
+.qa-notice {
+  flex: none;
+  margin: 0 15px 8px;
+  padding: 8px 10px;
+  border: 1px solid rgb(138 90 0 / 25%);
+  border-radius: 4px;
+  background: var(--amber-soft);
+  font-size: 10.5px;
+  color: var(--amber);
+}
+
+.qa-notice a {
+  color: inherit;
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-/* 输入区域 */
-.qa-input-area {
-  padding: 12px 16px;
-  border-top: 1px solid #e2e8f0;
+.qa-form {
   display: flex;
-  gap: 8px;
-  flex-shrink: 0;
+  align-items: flex-end;
+  gap: 7px;
+  flex: none;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
 }
 
 .qa-textarea {
   flex: 1;
-  resize: none;
-  padding: 10px 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  font-size: 14px;
-  font-family: inherit;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  font-size: 12px;
   line-height: 1.5;
+  resize: none;
   outline: none;
-  transition: border-color 0.2s;
+  transition: border-color var(--dur-1) var(--ease);
 }
 
 .qa-textarea:focus {
-  border-color: #2563eb;
+  border-color: var(--accent);
 }
 
-.qa-textarea:disabled {
-  background: #f8fafc;
-  cursor: not-allowed;
-}
-
-.qa-send-btn {
-  padding: 0 20px;
-  border: 0;
-  border-radius: 8px;
-  background: #2563eb;
-  color: white;
-  font-size: 14px;
+.qa-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 12px;
+  flex: none;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11.5px;
   font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.2s;
-  align-self: flex-end;
-  height: 40px;
+  transition: background var(--dur-1) var(--ease);
 }
 
-.qa-send-btn:hover:not(:disabled) {
-  background: #1d4ed8;
+.qa-send svg {
+  width: 12px;
+  height: 12px;
 }
 
-.qa-send-btn:disabled {
-  background: #94a3b8;
+.qa-send:hover:not(:disabled) {
+  background: var(--accent-2);
+}
+
+.qa-send:disabled {
   cursor: not-allowed;
+  opacity: 0.45;
 }
 
-/* 响应式 */
-@media (max-width: 768px) {
-  .reader-layout {
-    flex-direction: column;
+/* ---------------- 通用小件 ---------------- */
+.btn-retry {
+  display: inline-block;
+  padding: 6px 14px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.btn-retry:hover {
+  background: var(--accent-2);
+}
+
+.btn-retry:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.spinner {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  border: 2px solid var(--line-2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------------- 响应式 ---------------- */
+@media (max-width: 1180px) {
+  .reader-body {
+    grid-template-columns: 40px minmax(0, 1fr) 310px;
   }
 
-  .pdf-panel {
-    height: 45%;
+  .chrome-title {
+    max-width: 32%;
+  }
+}
+
+@media (max-width: 1024px) {
+  .page-rail {
+    display: none;
   }
 
-  .qa-sidebar {
-    width: 100%;
-    min-width: 0;
-    height: 55%;
+  .reader-body {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
+@media (max-width: 860px) {
+  .reader-page {
+    padding: 10px 0 14px;
+  }
+
+  .reader-container {
+    width: calc(100% - 20px);
+  }
+
+  .reader-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(240px, 1fr) 300px;
+  }
+
+  .qa-panel {
+    border-top: 1px solid var(--line);
     border-left: 0;
-    border-top: 1px solid #e2e8f0;
+  }
+
+  .chrome-title {
+    display: none;
+  }
+
+  .page-stage {
+    padding: 14px;
   }
 }
 </style>

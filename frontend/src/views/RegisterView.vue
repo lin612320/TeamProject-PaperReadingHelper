@@ -65,218 +65,84 @@ async function handleSubmit() {
 
 <template>
   <main class="auth-page">
-    <section class="auth-card">
-      <h1>注册</h1>
-      <p class="subtitle">创建账号，开始管理你的文献。</p>
+    <div class="auth-wrap">
+      <section class="auth-aside">
+        <p class="eyebrow">PaperMind · 阅读工作台</p>
+        <h1 class="auth-display">建一个账号，<br />把读过的都留下。</h1>
+        <p class="auth-lede">
+          文献、批注、引用，都跟着账号走。<br />
+          换一台机器也能接着读。
+        </p>
+      </section>
 
-      <form class="form" @submit.prevent="handleSubmit">
-        <div class="field">
-          <label for="username">用户名</label>
-          <input
-            id="username"
-            type="text"
-            v-model="form.username"
-            placeholder="3-20 位字母、数字或下划线"
-            autocomplete="username"
-            spellcheck="false"
-            @blur="errors.username = validateUsername()"
-          />
-          <p v-if="errors.username" class="field-error" role="alert">{{ errors.username }}</p>
+      <section class="auth-card">
+        <div class="auth-head">
+          <h2>注册</h2>
+          <p>创建账号，开始管理你的文献。</p>
         </div>
 
-        <div class="field">
-          <label for="password">密码</label>
-          <div class="input-with-action">
+        <form class="auth-form" @submit.prevent="handleSubmit">
+          <div class="field">
+            <label for="username">用户名</label>
             <input
-              id="password"
-              :type="showPassword ? 'text' : 'password'"
-              v-model="form.password"
-              placeholder="6-20 位"
+              id="username"
+              v-model="form.username"
+              type="text"
+              placeholder="3-20 位字母、数字或下划线"
+              autocomplete="username"
+              spellcheck="false"
+              @blur="errors.username = validateUsername()"
+            />
+            <p v-if="errors.username" class="field-error" role="alert">{{ errors.username }}</p>
+          </div>
+
+          <div class="field">
+            <label for="password">密码</label>
+            <div class="input-with-action">
+              <input
+                id="password"
+                v-model="form.password"
+                :type="showPassword ? 'text' : 'password'"
+                placeholder="6-20 位"
+                autocomplete="new-password"
+                spellcheck="false"
+                @blur="errors.password = validatePassword()"
+              />
+              <button type="button" class="toggle-btn" @click="showPassword = !showPassword">
+                {{ showPassword ? '隐藏' : '显示' }}
+              </button>
+            </div>
+            <p v-if="errors.password" class="field-error" role="alert">{{ errors.password }}</p>
+          </div>
+
+          <div class="field">
+            <label for="confirmPassword">确认密码</label>
+            <input
+              id="confirmPassword"
+              v-model="form.confirmPassword"
+              type="password"
+              placeholder="请再次输入密码"
               autocomplete="new-password"
               spellcheck="false"
-              @blur="errors.password = validatePassword()"
+              @blur="errors.confirmPassword = validateConfirmPassword()"
             />
-            <button type="button" class="toggle-btn" @click="showPassword = !showPassword">
-              {{ showPassword ? '隐藏' : '显示' }}
-            </button>
+            <p v-if="errors.confirmPassword" class="field-error" role="alert">
+              {{ errors.confirmPassword }}
+            </p>
           </div>
-          <p v-if="errors.password" class="field-error" role="alert">{{ errors.password }}</p>
-        </div>
 
-        <div class="field">
-          <label for="confirmPassword">确认密码</label>
-          <input
-            id="confirmPassword"
-            type="password"
-            v-model="form.confirmPassword"
-            placeholder="请再次输入密码"
-            autocomplete="new-password"
-            spellcheck="false"
-            @blur="errors.confirmPassword = validateConfirmPassword()"
-          />
-          <p v-if="errors.confirmPassword" class="field-error" role="alert">
-            {{ errors.confirmPassword }}
-          </p>
-        </div>
+          <p v-if="serverError" class="auth-error" role="alert">{{ serverError }}</p>
 
-        <p v-if="serverError" class="error-message" role="alert">{{ serverError }}</p>
+          <button type="submit" class="auth-submit" :disabled="submitting">
+            {{ submitting ? '注册中…' : '注册并登录' }}
+          </button>
+        </form>
 
-        <button type="submit" class="submit-btn" :disabled="submitting">
-          {{ submitting ? '注册中…' : '注册' }}
-        </button>
-      </form>
-
-      <p class="switch-link">
-        已有账号？
-        <RouterLink to="/login">去登录</RouterLink>
-      </p>
-    </section>
+        <p class="auth-switch">
+          已有账号？
+          <RouterLink to="/login">去登录</RouterLink>
+        </p>
+      </section>
+    </div>
   </main>
 </template>
-
-<style scoped>
-.auth-page {
-  min-height: 100vh;
-  padding: 48px 20px;
-  background: #f5f7fb;
-  color: #243047;
-  font-family: Arial, sans-serif;
-}
-
-.auth-card {
-  max-width: 400px;
-  margin: 0 auto;
-  padding: 32px;
-  background: white;
-  border-radius: 16px;
-  box-shadow: 0 4px 16px rgb(15 23 42 / 6%);
-}
-
-h1 {
-  margin: 0 0 8px;
-  color: #1e293b;
-  font-size: 24px;
-}
-
-.subtitle {
-  margin: 0 0 24px;
-  color: #64748b;
-  font-size: 14px;
-  line-height: 1.6;
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field label {
-  font-size: 14px;
-  font-weight: 600;
-  color: #334155;
-}
-
-.field input {
-  padding: 10px 12px;
-  border: 1px solid #d5dce5;
-  border-radius: 8px;
-  font-size: 14px;
-  font-family: inherit;
-  outline: none;
-  transition: border-color 0.2s;
-}
-
-.field input:focus {
-  border-color: #2563eb;
-}
-
-.input-with-action {
-  display: flex;
-  gap: 8px;
-}
-
-.input-with-action input {
-  flex: 1;
-}
-
-.toggle-btn {
-  padding: 0 14px;
-  border: 1px solid #d5dce5;
-  border-radius: 8px;
-  background: white;
-  color: #475569;
-  font-size: 13px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.toggle-btn:hover {
-  background: #f8fafc;
-}
-
-.field-error {
-  margin: 0;
-  color: #dc2626;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.error-message {
-  margin: 0;
-  padding: 10px 12px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  border-radius: 8px;
-  color: #dc2626;
-  font-size: 14px;
-}
-
-.submit-btn {
-  padding: 10px 24px;
-  border: 0;
-  border-radius: 8px;
-  background: #2563eb;
-  color: white;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.submit-btn:hover:not(:disabled) {
-  background: #1d4ed8;
-}
-
-.submit-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.switch-link {
-  margin: 20px 0 0;
-  text-align: center;
-  color: #64748b;
-  font-size: 13px;
-}
-
-.switch-link a {
-  color: #2563eb;
-  text-decoration: none;
-}
-
-.switch-link a:hover {
-  text-decoration: underline;
-}
-
-@media (max-width: 480px) {
-  .auth-card {
-    padding: 20px;
-  }
-}
-</style>
