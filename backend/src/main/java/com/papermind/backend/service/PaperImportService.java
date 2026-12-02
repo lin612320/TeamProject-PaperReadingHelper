@@ -8,8 +8,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import com.papermind.backend.common.UserContext;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -18,11 +22,18 @@ import java.nio.file.Files;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Set;
 
 @Service
 public class PaperImportService {
 
     private static final Logger log = LoggerFactory.getLogger(PaperImportService.class);
+
+    private static final Set<String> ALLOWED_SOURCES =
+        Set.of("upload", "arxiv", "openalex", "semanticscholar", "crossref");
+
+    private static final long MAX_IMPORT_BYTES = 50L * 1024 * 1024;
+    private static final int MAX_REDIRECTS = 3;
 
     private final JdbcTemplate jdbcTemplate;
     private final ParseService parseService;
@@ -52,7 +63,7 @@ public class PaperImportService {
             throw new BizException(ErrorCode.INVALID_PARAM, "缺少 arxivId / doi / pdfUrl，无法定位全文");
         }
 
-        if (!arxivId.isEmpty()) {
+        if (!arxivId.isEmpty()) {   //幂等查重
             Long existing = findExistingByArxivId(arxivId);
             if (existing != null) {
                 log.info("import skipped, already exists arxivId={} paperId={}", arxivId, existing);
@@ -90,13 +101,14 @@ public class PaperImportService {
         }
 
         String filename = (arxivId.isEmpty() ? "imported" : arxivId) + ".pdf";
-        String source = arxivId.isEmpty() ? "import" : "arxiv";
+        String source = resolveSource(text(meta.get("source")), arxivId);
 
         Long newId = jdbcTemplate.queryForObject(
             "INSERT INTO papers "
-                + "(title, filename, file_path, file_size_bytes, parse_status, source, arxiv_id, external_url, doi) "
-                + "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?) RETURNING id",
+                + "(user_id, title, filename, file_path, file_size_bytes, parse_status, source, arxiv_id, external_url, doi) "
+                + "VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) RETURNING id",
             Long.class,
+            UserContext.currentUserId(),
             title, filename, savedName, pdf.length,
             source,
             arxivId.isEmpty() ? null : arxivId,
@@ -113,10 +125,38 @@ public class PaperImportService {
     private Long findExistingByArxivId(String arxivId) {
         try {
             return jdbcTemplate.queryForObject(
-                "SELECT id FROM papers WHERE arxiv_id = ? AND user_id = 1 ORDER BY id DESC LIMIT 1",
-                Long.class, arxivId);
+                "SELECT id FROM papers WHERE arxiv_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1",
+                Long.class, arxivId, UserContext.currentUserId());
         } catch (EmptyResultDataAccessException e) {
             return null;
+        }
+    }
+
+    private void ensureSafeAddress(URI uri) {
+        String scheme = uri.getScheme();
+        if (scheme == null
+            || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "pdfUrl 仅支持 http/https");
+        }
+        String host = uri.getHost();
+        if (host == null) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "pdfUrl 缺少主机名");
+        }
+        InetAddress[] addrs;
+        try {
+            addrs = InetAddress.getAllByName(host);
+        } catch (Exception e) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "pdfUrl 域名无法解析");
+        }
+        for (InetAddress a : addrs) {
+            if (a.isLoopbackAddress() || a.isSiteLocalAddress() || a.isLinkLocalAddress()
+                || a.isAnyLocalAddress() || a.isMulticastAddress()) {
+                throw new BizException(ErrorCode.INVALID_PARAM, "pdfUrl 不允许指向内网地址");
+            }
+            byte[] b = a.getAddress();
+            if (b.length == 16 && (b[0] & 0xfe) == 0xfc) {
+                throw new BizException(ErrorCode.INVALID_PARAM, "pdfUrl 不允许指向内网地址");
+            }
         }
     }
 
@@ -125,28 +165,71 @@ public class PaperImportService {
             HttpClient client = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NORMAL)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
 
-            HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .timeout(Duration.ofSeconds(importTimeoutSeconds))
-                .header("User-Agent", "PaperMind-Alpha/1.0 (course project)")
-                .GET()
-                .build();
+            String current = url;
+            for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+                URI uri = URI.create(current);
+                ensureSafeAddress(uri);
 
-            HttpResponse<byte[]> response =
-                client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                HttpRequest request = HttpRequest.newBuilder()
+                    .uri(uri)
+                    .timeout(Duration.ofSeconds(importTimeoutSeconds))
+                    .header("User-Agent", "PaperMind-Alpha/1.0 (course project)")
+                    .GET()
+                    .build();
 
-            if (response.statusCode() != 200) {
-                log.warn("import download status={} url={}", response.statusCode(), url);
-                return null;
+                HttpResponse<InputStream> response =
+                    client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+
+                int status = response.statusCode();
+                if (status >= 300 && status < 400) {
+                    String location = response.headers().firstValue("Location").orElse(null);
+                    response.body().close();
+                    if (location == null) {
+                        return null;
+                    }
+                    current = uri.resolve(location).toString();
+                    continue;
+                }
+                if (status != 200) {
+                    log.warn("import download status={} url={}", status, current);
+                    response.body().close();
+                    return null;
+                }
+
+                try (InputStream in = response.body()) {
+                    ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                    byte[] chunk = new byte[8192];
+                    long total = 0;
+                    int n;
+                    while ((n = in.read(chunk)) > 0) {
+                        total += n;
+                        if (total > MAX_IMPORT_BYTES) {
+                            throw new BizException(ErrorCode.FILE_TOO_LARGE);
+                        }
+                        buffer.write(chunk, 0, n);
+                    }
+                    return buffer.toByteArray();
+                }
             }
-            return response.body();
+            log.warn("import download too many redirects url={}", url);
+            return null;
+        } catch (BizException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("import download failed url={} err={}", url, e.toString());
             return null;
         }
+    }
+
+    private String resolveSource(String raw, String arxivId) {
+        String s = raw == null ? "" : raw.toLowerCase();
+        if (ALLOWED_SOURCES.contains(s)) {
+            return s;
+        }
+        return arxivId.isEmpty() ? "openalex" : "arxiv";
     }
 
     private String text(Object value) {

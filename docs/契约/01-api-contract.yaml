@@ -1,9 +1,21 @@
 openapi: 3.0.3
 info:
   title: PaperMind API
-  version: 1.3.0-frozen
+  version: 1.3.5-frozen
   description: |
-    PaperMind 论文阅读助手接口契约（**1.3.0 于 2026-11-17 由 P1 拍板冻结**；沿用 1.0.0 的做法——先冻结、在 11-19 例会向全员通报，**不等回执**。1.0.0 于 2026-10-24、1.1.0 于 2026-11-08、1.2.0 于 2026-11-10 冻结，变更须经 P1 并升版本号）。
+    PaperMind 论文阅读助手接口契约（**1.3.5 于 2026-12-01 冻结：补 total 语义、papers 字段按实现校正、检索超时改 30 秒**；1.3.4 于 2026-11-27 冻结：explain 后端上限降到 12 秒、前端 15 秒**；1.3.3 于 2026-11-27 冻结：超时文案 30s→25s；1.3.2 于 2026-11-24 冻结：新增 5001 DATABASE_ERROR；1.3.1 于 2026-11-20 冻结：修正 bboxMode 语义；1.3.0 于 2026-11-17 由 P1 拍板冻结；沿用 1.0.0 的做法——先冻结、在例会向全员通报，**不等回执**。1.0.0 于 2026-10-24、1.1.0 于 2026-11-08、1.2.0 于 2026-11-10 冻结，变更须经 P1 并升版本号）。
+
+    **1.3.5 包含**（一次清掉三条积压，均为"契约落后于实现"，不改代码）：
+
+    1. **`total` 语义写清**（BUG-032）：单源 = 源报告命中总数；双源合并 = 候选集大小（受 `size` 限制，两源口径不可比、**不加总**）。结论：**前端不得用 `total` 算精确页数**，展示写「约 N 条」
+    2. **`papers` 字段按实现校正**（BUG-020）：列表项**新增 `parseStatus`**、**不再返回** `doi`/`arxivId`/`externalUrl`；详情补 `fileSize`、`parseError`，并承接三个来源字段
+    3. **检索超时改 30 秒**（BUG-021）：整体预算 30 秒、单次 15 秒；原写 10 秒与实测（arXiv 单次 9.19 秒）不符，必然降级
+
+    **1.3.4 包含**：`timeout.explain_seconds` 定为 **12 秒（后端上限）**、新增 `explain_frontend_seconds: 15`（前端 +3 秒缓冲），并把超时对齐原则改成一句话：**前端 abort 必须 ≥ 后端上限**。起因：1.3.3 判定「前端 15 秒先撤、后端照跑 25 秒」有误——实测前端 15 秒取消后后端仍在跑，25.04 秒才返回 3002，等于白烧一次模型调用（BUG-031 现象 1）。
+
+    **1.3.3 包含**：把 `x-conventions.timeout` 里 `qa_ask_seconds` 由 **30 改 25**（与前端 abort、后端 HttpRequest、ai-service 三段实现一致），`3002` 文案「AI 服务超时（>30s）」改为「（>25s）」。起因：测试报告发现「前端 15s / 后端 25s / 契约 >30s」三方不一致，逐处核对后确认**契约这句文案是错的**（BUG-031 现象 2）。
+
+    **1.3.2 包含**：新增错误码 **5001 `DATABASE_ERROR`**（HTTP 500，「服务暂时不可用，请稍后重试」），并把 **4001 `STORAGE_ERROR` 收窄为只表示文件存储**。起因：数据库异常原先复用 4001，用户注册失败时会看到「文件存储失败」，语义误导且无法与磁盘故障区分（BUG-029）。
 
     **1.3.0 包含**：auth 四接口（注册 / 登录 / 当前用户 / 登出）、`chunks.reading_order` 阅读顺序、`citations[].readingOrder`、划词低质输入拦截规则、越权口径（2001），以及新增错误码段 **6001–6003**。
 
@@ -307,7 +319,8 @@ paths:
         合规红线：只取**开放获取（OA）**全文链接；非 OA 只返回 `landingUrl`，禁止绕过付费墙。
 
         降级约定（必须有，校园网到境外接口不稳定）：
-        - 单次外部请求超时 **10 秒**即返回已拿到的结果，`data.degraded=true`，不得 500
+        - 检索整体预算 **30 秒**，单次外部请求 **15 秒**（1.3.5 更正；原写 10 秒与实测不符——arXiv 单次实测 9.19 秒，10 秒预算拆两次各 5 秒必然降级，见 BUG-021）
+        - 任一源取到结果即为可用；超过整体预算或全部失败时，返回已拿到的结果 + `data.degraded=true`，不得 500
         - 无任何结果又外部不可达时，返回空列表 + `data.degraded=true`
         - 命中 Redis 缓存（24 小时）时 `data.cached=true`
 
@@ -451,11 +464,18 @@ components:
             data:
               type: object
               properties:
-                total: { type: integer }
-                items:
-                  type: array
-                  items:
-                    $ref: "#/components/schemas/PaperMeta"
+                total:
+                  type: integer
+                  description: |
+                    **`total` 的语义（1.3.5 明确，BUG-032）**：
+
+                    - **单源查询**（`source=arxiv` 或 `source=openalex`）：该源报告的**命中总数**，
+                      可用于展示「约 N 条结果」
+                    - **双源合并**（`source=all`，或未指定时并发两源）：**合并后的候选集大小**，
+                      上限由 `size` 决定。两源的命中口径不可比（arXiv 是全库命中、OpenAlex 是相关度命中），
+                      因此**不做加总**
+                    - 结论：**`total` 不保证是全量命中数**。前端不得用它计算精确页数，
+                      展示时统一写「约 N 条」；是否有下一页以「本次返回条数是否等于 `size`」判断
                 degraded:
                   type: boolean
                   description: 外部数据源不可达或超时，返回的是部分结果或缓存（1.1.0 新增）
@@ -465,7 +485,13 @@ components:
 
     Paper:
       type: object
-      required: [id, title, pageCount, createdAt]
+      description: |
+        文献列表项。**1.3.5 按实现校正（BUG-020）**：
+
+        - 列表项**返回** `parseStatus`（前端列表页要显示解析状态，原契约漏写）
+        - 列表项**不返回** `doi` / `arxivId` / `externalUrl`（列表页不需要三个来源字段，
+          它们只在 `PaperDetail` 里返回）——原先契约把它们写在 `Paper` 里属于声明过头
+      required: [id, title, pageCount, parseStatus, createdAt]
       properties:
         id: { type: integer, format: int64, example: 1 }
         title:
@@ -477,17 +503,16 @@ components:
         pageCount:
           type: integer
           example: 15
+        parseStatus:
+          type: string
+          enum: [pending, parsing, ready, failed]
+          description: 解析状态（1.3.5 从 PaperDetail 上移到列表项）
         source:
           type: string
           description: 来源，本地上传为 upload；检索导入为 arxiv/openalex（Beta 启用）
           enum: [upload, arxiv, openalex, semanticscholar, crossref]
           default: upload
-        doi: { type: string, nullable: true }
-        arxivId: { type: string, nullable: true }
-        externalUrl:
-          type: string
-          nullable: true
-          description: 原文落地页（非 OA 时唯一可给的东西）
+        # 注意：doi / arxivId / externalUrl 已下移到 PaperDetail（1.3.5），列表项不再返回
         createdAt:
           type: string
           format: date-time
@@ -496,11 +521,26 @@ components:
       allOf:
         - $ref: "#/components/schemas/Paper"
         - type: object
+          description: |
+            **1.3.5 按实现补齐（BUG-020）**：详情比列表多 `doi` / `arxivId` / `externalUrl` /
+            `fileSize` / `parseError` / `chunkCount` 六项。原契约漏写 `fileSize` 与 `parseError`，
+            而 `parseError` 是前端展示解析失败原因所必需的。
           properties:
-            parseStatus:
+            doi: { type: string, nullable: true }
+            arxivId: { type: string, nullable: true }
+            externalUrl:
               type: string
-              enum: [pending, parsing, ready, failed]
-              description: 解析状态，pending/parsing 时不允许提问
+              nullable: true
+              description: 原文落地页（非 OA 时唯一可给的东西，1.3.5 从 Paper 下移至此）
+            fileSize:
+              type: integer
+              format: int64
+              nullable: true
+              description: 文件字节数（1.3.5 新增，实现已有）
+            parseError:
+              type: string
+              nullable: true
+              description: 解析失败原因；仅在 parseStatus=failed 时有值（1.3.5 新增，实现已有）
             chunkCount: { type: integer, example: 128 }
 
     Citation:
@@ -546,10 +586,15 @@ components:
           nullable: true
           enum: [precise, block]
           description: |
-            bbox 的精度来源（1.1.0 新增）：
-            - `precise` = 单栏正文，框对应原句所在块，前端可直接画细框
-            - `block`   = 双栏或版面复杂，框是整块/整段范围，**前端不得当作逐句精确定位**
+            bbox 的**精度级别**（1.1.0 引入，**1.3.1 修正语义**）——判据是"框画得多准"，**与单栏/双栏无关**：
+
+            - `precise` = 框精确到目标段落，**且不跨栏**（x0/x1 落在同一栏区间）。单栏、双栏都可能命中
+            - `block`   = 框降级为整段/跨栏并集。**前端不得当作逐句精确定位**（画虚线）
             - `null`    = 无坐标，前端退回「只跳页不画框」
+
+            ⚠️ 1.3.0 及更早把 `precise` 绑死为"单栏正文"、`block` 绑死为"双栏或版面复杂"，
+            Beta B03 在有栏信息后能给双栏输出栏内段落框，旧定义与验收标准自相矛盾（BUG-023）。
+            1.3.1 起只按两条判据取值：① 是否不跨栏 ② 是否只覆盖目标段落而非整段并集。
           example: precise
 
     AskRequest:
@@ -750,6 +795,7 @@ x-conventions:
   freeze:
     frozen_at: 2026-10-24
     frozen_at_1_3_0: 2026-11-17
+    frozen_at_1_3_1: 2026-11-20
     review_gate: 2026-10-24 由 P1 林子航裁定提前冻结（未经集体评审，D1 站会向全员通报）
     review_gate_1_3_0: |
       2026-11-17 由 P1 拍板冻结，沿用 1.0.0 的先例：**先冻结、11-19 例会向全员通报，不等回执**。
@@ -803,6 +849,80 @@ x-conventions:
           3. **Citation 增 readingOrder**（页内阅读顺序，可空），配合 chunks.reading_order
           4. **划词低质输入拦截规则**写入 explain_guard：空 / 长度<2 / 纯数字 → 前端不弹浮层
           5. tags 中 search 的「Beta 预留」更正为「1.1.0 起实装」
+      - version: 1.3.1-frozen
+        date: 2026-11-20
+        status: frozen（P1 拍板，例会通报）
+        note: |
+          **只修正 bboxMode 的语义定义，不改任何字段与错误码**（BUG-023）：
+          1. 旧定义把 precise 绑"单栏"、block 绑"双栏"，与 B03 验收（双栏 ≥7 precise）自相矛盾
+          2. 新定义只看两条判据：是否不跨栏、是否只覆盖目标段落；与版面类型无关
+          3. 新增 x-conventions.coordinate.behavior_1_3_1，behavior_1_1_0 标记为历史
+          4. 前端零改动：仍按三态决定实线/虚线/只闪页，不判断单双栏
+          5. Alpha 的「双栏 65/65 全 block」在旧定义下合规，不算缺陷
+      - version: 1.3.2-frozen
+        date: 2026-11-24
+        status: frozen（P1 拍板，站会通报）
+        note: |
+          **只新增一个错误码，不改字段、不改接口**（BUG-029）：
+          1. 新增 `5001 DATABASE_ERROR` / HTTP 500 /「服务暂时不可用，请稍后重试」
+          2. `4001 STORAGE_ERROR` 收窄语义：**只表示文件存储**（上传落盘、读文件失败）
+          3. 数据库异常（`DataAccessException`）一律映射到 5001，不得复用 4001
+          4. 文案面不写「数据库」——终端用户只该知道「服务暂时不可用」
+          5. 实现改动归 P4（`ErrorCode` + `GlobalExceptionHandler`），前端错误映射归 P3；P1 只改契约
+          6. 起因：`users` 表未迁移时注册失败返回 `{"code":4001,"message":"数据库访问异常"}`，
+             与 4001 的契约语义（「文件存储失败」）不符
+      - version: 1.3.3-frozen
+        date: 2026-11-27
+        status: frozen（P1 拍板，站会通报）
+        note: |
+          **只改超时口径与一句文案，不改字段、不改接口、不改错误码编号**（BUG-031）：
+          1. `x-conventions.timeout.qa_ask_seconds` **30 → 25**，与三段实现对齐：
+             前端 `papers.js` abort 25 秒、后端 `HttpRequest` 25 秒、ai-service 处理上限 25 秒
+          2. `3002 AI_SERVICE_TIMEOUT` 文案「AI 服务超时（>30s）」→「（>25s）」
+          3. 新增 `timeout.explain_seconds: 15`：划词解释是轻交互，**前端 15 秒先撤**，
+             后端仍按 25 秒上限跑；前端不得把 explain 的 15 秒 abort 当成 3002 展示
+          4. 起因：Beta 测试报告（超时专项，P7）记录「前端 15s / 后端 25s / 契约 >30s 三方不一致」；
+             逐处核对后确认**只有契约这句文案是错的**，其余是 explain 与 qa 两个不同口径被混为一谈
+          5. 实现侧不用改：前端 qa 本来就是 25 秒，后端本来就是 25 秒；本条纯契约纠错
+      - version: 1.3.4-frozen
+        date: 2026-11-27
+        status: frozen（P1 拍板，站会通报）
+        note: |
+          **修正 1.3.3 对 explain 超时的错误裁定**（BUG-031 现象 1），只改一个数值 + 一条原则：
+          1. 1.3.3 写「explain 前端 15 秒先撤、后端照跑 25 秒」，判定为**错**：
+             实测（`超时专项测试汇总` §三.4）前端 15 秒 abort 后，后端一直跑到 25.04 秒才返回 3002，
+             **白烧一次模型调用**，钱花了、结果丢掉
+          2. `timeout.explain_seconds` 定为 **12 秒 = 后端上限**；
+             新增 `timeout.explain_frontend_seconds: 15`（前端 +3 秒缓冲）
+          3. 超时对齐原则改写为一句：**前端 abort 时长必须 ≥ 后端上限（建议 +3 秒缓冲）**，
+             禁止前端比后端短
+          4. 问答仍为 25 / 25（实测三段一致，相等可接受）；若日后出现同样的「前端先撤」，前端提到 28 秒
+          5. 实现改动归 P4：`app.explain.timeout-seconds` 由 25 改 **12**；前端不动（仍 15 秒）
+          6. 取舍理由：划词是轻交互，12 秒拿不到就不该让用户继续等；早报错、早重试比干等 25 秒好
+      - version: 1.3.5-frozen
+        date: 2026-12-01
+        status: frozen（P1 拍板，站会通报）
+        note: |
+          **一次清掉三条"契约落后于实现"的积压，不改代码、不改字段名**（P4 提出语义不一致后当场对齐）：
+
+          1. **`total` 语义写清**（BUG-032）
+             · 单源（`source=arxiv` / `openalex`）：该源报告的**命中总数**
+             · 双源合并（`source=all` 或未指定）：**候选集大小**，上限由 `size` 决定；
+               两源命中口径不可比（arXiv 全库命中 vs OpenAlex 相关度命中），**不做加总**
+             · 前端**不得**用 `total` 算精确页数，展示统一写「约 N 条」；
+               是否有下一页以「返回条数是否等于 `size`」判断
+
+          2. **`papers` 字段按实现校正**（BUG-020）
+             · 列表项**新增 `parseStatus`**（列表页要用它显示解析状态，原契约漏写）
+             · 列表项**不再返回** `doi` / `arxivId` / `externalUrl`（三个来源字段下移到详情）
+             · 详情补 **`fileSize`**、**`parseError`**（后者是前端展示失败原因所必需）
+
+          3. **检索超时改 30 秒**（BUG-021）
+             · 原写「单次外部请求超时 10 秒」，与实测不符：arXiv 单次实测 **9.19 秒**，
+               而代码拆两次各 5 秒，**必然降级**
+             · 改为：整体预算 **30 秒**、单次尝试 **15 秒**；有结果即返回，超预算带 `degraded=true`
+
+          以上三条都是**文档改到与实现一致**，实现侧无需改动（代码早已按此行为运行）。
 
   # ↓↓↓ 1.3.0 新增：三条全队约定（#51 #52 #53） ↓↓↓
   auth:
@@ -875,7 +995,9 @@ x-conventions:
     bbox_origin: 左上角为原点，x 向右、y 向下
     bbox_relative_to: 单页宽度 / 单页高度
     alpha_behavior: ❌ 已作废（1.0.x 写「四个 bbox 字段一律返回 null」）—— 1.1.0 起真实填充
-    behavior_1_1_0: "单栏论文返回精确块坐标并标 bboxMode=precise；双栏或复杂版面降级为整块范围并标 bboxMode=block；确实无法定位时四个字段为 null 且 bboxMode 为 null，前端退回「只跳页不画框」"
+    behavior_1_1_0: "（1.3.1 起被 behavior_1_3_1 取代，保留作历史）单栏返回 precise、双栏降级 block"
+    behavior_1_3_1: "按精度取值：框不跨栏且只覆盖目标段落 → precise；框跨栏或只能给整段并集 → block；无坐标 → null。单栏/双栏都可能是 precise，双栏也不再默认 block"
+    why_1_3_1: "B03 引入栏信息后可输出栏内段落框；旧定义以版面类型判据，导致 B01（双栏必须 block）与 B03（双栏 ≥7 precise）互相矛盾（BUG-023）"
     bbox_mode_field: "接口字段 bboxMode（camelCase）；数据库列建议 bbox_mode（可空，取值 precise/block）；AI 服务内部为 bbox_mode"
     bbox_mode_db_status: "⚠️ 2026-11-08 核对：docs/契约/03-数据库表结构.sql 只有 bbox_x0/y0/x1/y1，尚无 bbox_mode 列，需 P6 补迁移"
     bbox_mode_ddl: "ALTER TABLE chunks ADD COLUMN bbox_mode TEXT CHECK (bbox_mode IN ('precise','block'));"
@@ -892,8 +1014,26 @@ x-conventions:
     storage: 本地磁盘，路径由后端配置，不得对外暴露
 
   timeout:
-    qa_ask_seconds: 30
+    # 1.3.3 修正（BUG-031 现象 2）：原来写 qa_ask_seconds: 30、文案「>30s」，
+    # 与实现不符——前端 abort、后端 HttpRequest、ai-service 三段实测都是 25 秒。
+    qa_ask_seconds: 25
+    # 1.3.4 修正（BUG-031 现象 1）：1.3.3 把 explain 判成「前端 15 秒先撤、后端照跑 25 秒」，
+    # 那是错的——前端 15 秒取消后后端还在跑，白烧一次模型调用（实测 25.04s 才返回 3002）。
+    # 现改为「后端上限 12 秒 + 前端 15 秒」，留 3 秒缓冲，**后端一定先返回**。
+    explain_seconds: 12
+    explain_frontend_seconds: 15
     upstream_ai_seconds: 25
+    note: |
+      对齐原则只有一条：**前端 abort 时长必须 ≥ 后端上限（建议 +3 秒缓冲）**。
+      前端比后端短 = 用户先看到前端报错，而后端还在白跑一次模型调用，钱花了、结果丢掉。
+
+      - 问答：后端 25 秒，前端 25 秒（实测三段一致，相等可接受；若日后再出现「前端先撤」现象，
+        同样按 +3 秒缓冲处理，把前端提到 28 秒）
+      - 划词解释：**后端 12 秒**，前端 15 秒。后端先返回 3002，前端不会先撤。
+        12 秒的取舍理由：划词是轻交互，12 秒还出不来结果，等更久对用户没有价值；
+        与其让用户干等 25 秒，不如早报错、早重试。
+
+      禁止把前端超时设成小于后端上限（BUG-031 就是这么产生的）。
 
   error_codes:
     description: 统一返回 {code, message, data}；code=0 表示成功
@@ -907,13 +1047,20 @@ x-conventions:
       - { code: 2002,  http: 409, name: PAPER_NOT_READY,   message: "文献尚未解析完成，暂时无法提问" }
       - { code: 2003,  http: 422, name: EMPTY_QUESTION,    message: "问题不能为空" }
       - { code: 3001,  http: 502, name: AI_SERVICE_ERROR,  message: "AI 服务调用失败" }
-      - { code: 3002,  http: 504, name: AI_SERVICE_TIMEOUT,message: "AI 服务超时（>30s）" }
+      - { code: 3002,  http: 504, name: AI_SERVICE_TIMEOUT,message: "AI 服务超时（>25s）" }
       # ↓ 1.1.0 新增（2026-11-08）：用户自填的 API Key 无效时专用。
       #   不复用 2002（那是文献未解析完成）：Key 错却显示「文献还在解析」，用户会一直等一个永不结束的状态。
       #   不复用 3001（那是 502，语义是「我方服务故障」）：Key 错属于用户可自改的错误，应给 400。
       #   不用 401：本项目无登录态，401 会被前端通用拦截误判为「会话失效」。
       - { code: 3003,  http: 400, name: AI_SERVICE_AUTH_ERROR, message: "API Key 无效，请到设置页检查" }
       - { code: 4001,  http: 500, name: STORAGE_ERROR,     message: "文件存储失败" }
+      # ↓ 1.3.2 新增（2026-11-24）：数据库异常专用码（BUG-029）。
+      #   原先 DataAccessException 一律映射成 4001 STORAGE_ERROR，后果有两个：
+      #   ① 用户注册失败看到「文件存储失败」，会以为自己的 PDF 有问题，排查方向被带偏；
+      #   ② 4001 一码两义，日志与告警分不出「磁盘/卷挂了」与「SQL 报错」。
+      #   约定：**4001 只留给文件存储**（上传落盘、读文件失败），数据库异常一律 5001。
+      #   文案不暴露内部实现（不写「数据库」三个字给终端用户看）。
+      - { code: 5001,  http: 500, name: DATABASE_ERROR,    message: "服务暂时不可用，请稍后重试" }
       # ↓ 1.3.0 新增（2026-11-17）：auth 段。
       #   注意：**不能用 4001/4002** —— 4001 已被 STORAGE_ERROR 占用。
       #   不复用 2001：那是「文献不存在」，登录失败用它会误导前端跳转逻辑。

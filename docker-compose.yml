@@ -25,8 +25,6 @@ services:
       POSTGRES_USER: papermind
       POSTGRES_PASSWORD: papermind_dev
       TZ: Asia/Shanghai
-    ports:
-      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docs/契约/03-数据库表结构.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
@@ -41,8 +39,6 @@ services:
     image: redis:7-alpine
     container_name: papermind-redis
     command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -71,8 +67,6 @@ services:
       # 放宽到 30 秒（每次 15 秒），2026-11-18 实测可稳定返回
       APP_SEARCH_TIMEOUT_SECONDS: ${APP_SEARCH_TIMEOUT_SECONDS:-30}
       AI_SERVICE_URL: http://ai-service:8000
-    ports:
-      - "8080:8080"
     volumes:
       - uploads:/app/uploads
     healthcheck:
@@ -97,8 +91,8 @@ services:
       # 容器内直连 huggingface.co 会被墙（实测 Errno 101 Network is unreachable），
       # 模型下载走国内镜像；需要官方源时在 .env 里覆盖 HF_ENDPOINT
       HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
-    ports:
-      - "8000:8000"
+    # 不对外暴露端口（BUG-025）：ai-service 只被 backend 内网调用（http://ai-service:8000）。
+    # 之前 - "8000:8000" 会把 8000 映射到宿主机，外部能绕过 backend 直接调 AI 服务。
     volumes:
       - hf-cache:/root/.cache/huggingface
       # 与 backend 共用同一个上传卷：P5 要按 backend 传来的路径读 PDF。
