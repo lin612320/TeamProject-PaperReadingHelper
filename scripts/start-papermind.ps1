@@ -35,11 +35,17 @@ param(
     [switch] $Down,
     [switch] $Status,
     [switch] $Logs,
-    [string] $Repo = (Split-Path $PSScriptRoot -Parent),
+    [string] $Repo = '',
     [int]    $TimeoutSeconds = 300
 )
 
 $ErrorActionPreference = 'Continue'
+
+# $PSScriptRoot 在 -File 调用时绑定参数阶段可能为空，放到脚本体里兜底。
+if ([string]::IsNullOrWhiteSpace($Repo)) {
+    if ($PSScriptRoot) { $Repo = Split-Path $PSScriptRoot -Parent }
+    else { $Repo = (Get-Location).Path }
+}
 
 function Step($m) { Write-Host "🔄 $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "✅ $m" -ForegroundColor Green }
@@ -97,7 +103,7 @@ if ($Status) {
     docker compose ps
     Write-Host ''
     Step '接口探活'
-    foreach ($u in @('http://localhost:8081/','http://localhost:8080/api/papers')) {
+    foreach ($u in @('http://localhost:8081/', 'http://localhost:8081/api/papers')) {
         $code = (curl.exe -s -o NUL -w "%{http_code}" --max-time 10 $u)
         if ($code -eq '200') { Ok "$u  →  $code" } else { Warn "$u  →  $code" }
     }
@@ -164,7 +170,30 @@ if (-not $allHealthy) {
 }
 Ok '5 个容器全部 healthy'
 
-# ---------------------------------------------------------------- 5. 自检：users 表
+# ---------------------------------------------------------------- 5. 自检：nginx → backend 链路
+# 血泪教训（2026-11-29 单栏回归走查）：nginx 的 proxy_pass 只在启动时解析一次并缓存 IP。
+# 若 backend 容器在 frontend 之后重建，8081 会整站 502，而容器内直连 backend 却完全正常。
+# 这里起完主动探一次，不通就重启 frontend 再探。
+Step '自检 8081 → backend 链路（nginx 反代）'
+$bad = 0
+function Get-ApiCode {
+    return (curl.exe -s -o NUL -w "%{http_code}" --max-time 10 'http://localhost:8081/api/papers')
+}
+$apiCode = Get-ApiCode
+if ($apiCode -ne '200') {
+    Warn "8081/api/papers 返回 $apiCode —— nginx 多半缓存了旧 backend IP，重启 frontend 后重试"
+    docker compose restart frontend 2>&1 | Out-Null
+    Start-Sleep -Seconds 8
+    $apiCode = Get-ApiCode
+}
+if ($apiCode -eq '200') {
+    Ok '8081 → backend 正常'
+} else {
+    Err "8081 → backend 仍不通（$apiCode），后端可能没起来，看日志：docker compose logs backend"
+    $bad++
+}
+
+# ---------------------------------------------------------------- 6. 自检：users 表
 # BUG-028 的教训：03-数据库表结构.sql 只在空数据目录时执行，
 # 存量库必须单独跑一次迁移，否则注册/登录会 500。
 Step '自检 users 表（多用户隔离的前置）'
@@ -179,10 +208,23 @@ if ($hasUsers -match 't') {
     if ($hasUsers -match 't') { Ok '迁移完成，users 表已建' } else { Err '迁移失败，请手动检查'; exit 1 }
 }
 
-# ---------------------------------------------------------------- 6. 自检：接口
-Step '接口探活'
-$bad = 0
-foreach ($u in @('http://localhost:8081/', 'http://localhost:8080/api/papers', 'http://localhost:8000/internal/health')) {
+# ---------------------------------------------------------------- 7. 安全自检：端口收敛
+# 1.3.5 起只对外发布 8081；8080 / 8000 / 5432 / 6379 均不再映射到宿主机。
+Step '安全自检：对外端口是否只剩 8081'
+$ports = @(docker ps --format '{{.Names}}|{{.Ports}}' 2>$null)
+$leaked = @()
+foreach ($p in $ports) {
+    $name = $p.Split('|')[0]
+    $pstr = $p.Split('|')[1]
+    if ($name -ne 'papermind-frontend' -and $pstr -match '0\.0\.0\.0:') { $leaked += $name }
+}
+if ($leaked.Count -eq 0) { Ok '只有 frontend 对外暴露' }
+else { Warn ("以下服务仍对外发布端口，演示前应收掉：" + ($leaked -join ', ')); $bad++ }
+
+# ---------------------------------------------------------------- 8. 自检：对外入口探活
+# 只走 8081。不要再 curl localhost:8080 —— 那个端口已经不对外了。
+Step '对外入口探活（一律走 8081）'
+foreach ($u in @('http://localhost:8081/', 'http://localhost:8081/api/papers')) {
     $code = (curl.exe -s -o NUL -w "%{http_code}" --max-time 15 $u)
     if ($code -eq '200') { Ok "$u  →  $code" } else { Warn "$u  →  $code"; $bad++ }
 }
@@ -193,10 +235,10 @@ if ($bad -eq 0) { Write-Host ' PaperMind 已就绪' -ForegroundColor Green }
 else            { Write-Host " PaperMind 起来了，但有 $bad 个接口探活失败（见上）" -ForegroundColor Yellow }
 Write-Host '============================================================' -ForegroundColor Cyan
 Write-Host '  阅读页    http://localhost:8081'
-Write-Host '  后端接口  http://localhost:8080/api'
-Write-Host '  AI 服务   http://localhost:8000/internal/health'
+Write-Host '  接口入口  http://localhost:8081/api   （经 nginx 反代到 backend）'
+Write-Host '  端口口径  只有 8081 对外；8080 / 8000 / 5432 / 6379 均不映射宿主机'
 Write-Host ''
-Write-Host '  登录说明  当前 AUTH_ENFORCE=false，未带令牌按 legacy 用户（12 篇存量）'
+Write-Host '  登录说明  当前 AUTH_ENFORCE=false，未带令牌按 legacy 用户处理'
 Write-Host '            要试真实登录：注册后带浏览器令牌访问，或临时注入 AUTH_ENFORCE=true'
 Write-Host ''
 Write-Host '  看日志    .\start-papermind.cmd -Logs'
