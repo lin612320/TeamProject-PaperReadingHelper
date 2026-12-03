@@ -1,4 +1,15 @@
+import { useAuth } from '../composables/useAuth'
+
 const API_BASE = import.meta.env.VITE_API_BASE || ''
+
+const { auth } = useAuth()
+
+// 受保护接口统一带令牌；每次请求实时读取当前 token（登出后不会带旧值）。
+// 无令牌时不带头，由后端按未授权处理。
+function authHeaders() {
+  const token = auth.value?.token
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
 
 // 将各种异常统一转换为人话
 function formatApiError(error, response, result) {
@@ -74,7 +85,7 @@ async function request(url) {
   let response
   let result
   try {
-    response = await fetch(`${API_BASE}${url}`)
+    response = await fetch(`${API_BASE}${url}`, { headers: authHeaders() })
     result = await response.json().catch(() => null)
   } catch (error) {
     throw formatApiError(error)
@@ -109,6 +120,8 @@ export function uploadPaper(file, onProgress) {
 
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${API_BASE}/api/papers`)
+    const token = auth.value?.token
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
 
     if (onProgress) {
       xhr.upload.addEventListener('progress', (event) => {
@@ -174,7 +187,7 @@ export async function askQuestion(paperId, question, aiConfig = null) {
   try {
     response = await fetch(`${API_BASE}/api/qa/ask`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(payload),
       signal: controller.signal,
     })
@@ -225,7 +238,7 @@ export async function importPaper(paperMeta) {
   try {
     response = await fetch(`${API_BASE}/api/papers/import`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(paperMeta),
     })
     result = await response.json().catch(() => null)
@@ -262,7 +275,7 @@ export async function explainText(text, mode = 'translate', { paperId = null, co
   try {
     response = await fetch(`${API_BASE}/api/explain`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(payload),
       signal: controller.signal,
     })
