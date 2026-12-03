@@ -1,14 +1,27 @@
 <script setup>
-import { useRouter } from 'vue-router'
+import { watch } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { useAuth } from './composables/useAuth'
 
 const router = useRouter()
+const route = useRoute()
 const { auth, clearAuth, isAuthenticated } = useAuth()
 
 function handleLogout() {
   clearAuth()
   router.push('/login')
 }
+
+// #69 多标签同步：其他标签页登出后（token 经 storage 事件同步为空），
+// 本页若停在受保护页则跳回登录页；登录/注册页不重复跳。
+watch(
+  () => auth.value.token,
+  (token, prev) => {
+    if (prev && !token && route.path !== '/login' && route.path !== '/register') {
+      router.push('/login')
+    }
+  }
+)
 </script>
 
 <template>
