@@ -9,6 +9,8 @@ import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import com.papermind.backend.common.UserContext;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -43,6 +45,10 @@ public class PaperImportService {
 
     @Value("${app.import.timeout-seconds:60}")
     private long importTimeoutSeconds;
+
+    @Autowired
+    @Qualifier("strictHttpClient")
+    private HttpClient httpClient;
 
     public PaperImportService(JdbcTemplate jdbcTemplate, ParseService parseService) {
         this.jdbcTemplate = jdbcTemplate;
@@ -162,11 +168,6 @@ public class PaperImportService {
 
     private byte[] download(String url) {
         try {
-            HttpClient client = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
 
             String current = url;
             for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -181,7 +182,7 @@ public class PaperImportService {
                     .build();
 
                 HttpResponse<InputStream> response =
-                    client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                    httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
 
                 int status = response.statusCode();
                 if (status >= 300 && status < 400) {

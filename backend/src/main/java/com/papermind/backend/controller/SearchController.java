@@ -178,6 +178,12 @@ public class SearchController {
             fetch.items = result.items;
             fetch.total = result.total;
         } catch (Exception e) {
+            if (e instanceof java.io.IOException) {
+                String kind = (e instanceof java.net.http.HttpTimeoutException) ? "超时" : "网络";
+                log.warn("arxiv {}异常 keyword={}：{}", kind, keyword, e.toString());
+            } else {
+                log.error("arxiv 检索异常 keyword={}", keyword, e);
+            }
             fetch.error = e;
         }
         return fetch;
@@ -190,6 +196,12 @@ public class SearchController {
             fetch.items = result.items;
             fetch.total = result.total;
         } catch (Exception e) {
+            if (e instanceof java.io.IOException) {
+                String kind = (e instanceof java.net.http.HttpTimeoutException) ? "超时" : "网络";
+                log.warn("openalex {}异常 keyword={}：{}", kind, keyword, e.toString());
+            } else {
+                log.error("openalex 检索异常 keyword={}", keyword, e);
+            }
             fetch.error = e;
         }
         return fetch;
