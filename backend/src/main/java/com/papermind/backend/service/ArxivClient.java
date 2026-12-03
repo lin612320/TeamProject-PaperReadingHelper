@@ -1,6 +1,8 @@
 package com.papermind.backend.service;
 
 import org.slf4j.Logger;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -34,6 +36,10 @@ public class ArxivClient {
 
     @Value("${app.search.timeout-seconds:10}")
     private long timeoutSeconds;
+
+    @Autowired
+    @Qualifier("followHttpClient")
+    private HttpClient httpClient;
 
     public static class Result {
         public int total;
@@ -89,11 +95,6 @@ public class ArxivClient {
     }
 
     private byte[] fetchOnce(String url, long timeoutSec) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_1_1)
-            .connectTimeout(Duration.ofSeconds(Math.min(3, timeoutSec)))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build();
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create(url))
@@ -103,7 +104,7 @@ public class ArxivClient {
             .build();
 
         HttpResponse<byte[]> response =
-            client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
 
         if (response.statusCode() == 429 || response.statusCode() == 403) {
             throw new RateLimitedException("arXiv 限流 HTTP " + response.statusCode());

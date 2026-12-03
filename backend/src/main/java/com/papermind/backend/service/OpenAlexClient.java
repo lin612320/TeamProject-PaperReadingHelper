@@ -5,6 +5,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import java.util.concurrent.ThreadLocalRandom;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -29,14 +32,29 @@ public class OpenAlexClient {
     @Value("${app.search.openalex-mailto:}")     // 默认空，空就不带 mailto
     private String openAlexMailto;
 
+    @Autowired
+    @Qualifier("followHttpClient")
+    private HttpClient httpClient;
+
     public static class Result {
         public int total;
         public List<Map<String, Object>> items = new ArrayList<>();
     }
 
     public static class RateLimitedException extends RuntimeException {
+        private final Long retryAfterSeconds;
+
         public RateLimitedException(String message) {
+            this(message, null);
+        }
+
+        public RateLimitedException(String message, Long retryAfterSeconds) {
             super(message);
+            this.retryAfterSeconds = retryAfterSeconds;
+        }
+
+        public Long retryAfterSeconds() {
+            return retryAfterSeconds;
         }
     }
 
@@ -65,14 +83,21 @@ public class OpenAlexClient {
                 last = e;
                 log.warn("openalex 限流 第{}/{}次：{}", i, attempts, e.getMessage());
                 if (i < attempts) {
+                    long waitMs;
+                    if (e.retryAfterSeconds() != null) {
+                        waitMs = Math.min(e.retryAfterSeconds() * 1000L, 3000L);
+                    } else {
+                        waitMs = Math.min(1000L << (i - 1), 3000L)
+                            + ThreadLocalRandom.current().nextLong(0, 300);
+                    }
                     try {
-                        Thread.sleep(1000L);
+                        Thread.sleep(waitMs);
                     } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
                         throw e;
                     }
                 }
-            } catch (java.net.http.HttpTimeoutException e) {
+            }catch (java.net.http.HttpTimeoutException e) {
                 last = e; log.warn("openalex 请求超时 第{}次", i);
             } catch (java.io.IOException e) {
                 last = e; log.warn("openalex 连接失败 第{}次：{}", i, e.toString());
@@ -82,21 +107,26 @@ public class OpenAlexClient {
     }
 
     private byte[] fetchOnce(String url, long timeoutSec) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_1_1)
-            .connectTimeout(Duration.ofSeconds(Math.min(3, timeoutSec)))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build();
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create(url))
             .timeout(Duration.ofSeconds(timeoutSec))
             .header("User-Agent", "PaperMind-Alpha/1.0 (course project)")
             .GET().build();
         HttpResponse<byte[]> response =
-            client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
         int status = response.statusCode();
         if (status == 429 || status == 403) {
-            throw new RateLimitedException("OpenAlex 限流 HTTP " + status);
+            Long retryAfter = response.headers()
+                .firstValue("Retry-After")
+                .map(v -> {
+                    try {
+                        return Long.parseLong(v.trim());
+                    } catch (NumberFormatException ex) {
+                        return null;
+                    }
+                })
+                .orElse(null);
+            throw new RateLimitedException("OpenAlex 限流 HTTP " + status, retryAfter);
         }
         if (status != 200) {
             throw new IllegalStateException("OpenAlex 返回 HTTP " + status);
