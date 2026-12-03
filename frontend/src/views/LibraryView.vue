@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { getPapers, getPaper, getParseFailureInfo } from '../api/papers'
 
 const papers = ref([])
@@ -7,6 +7,10 @@ const total = ref(0)
 const loading = ref(false)
 const errorMessage = ref('')
 const refreshing = ref(false)
+
+// 设计稿里的搜索 + 状态筛选
+const searchQuery = ref('')
+const statusFilter = ref('all')
 
 let pollTimer = null
 let requestInProgress = false
@@ -28,6 +32,27 @@ function formatDate(value) {
   })
 }
 
+// 卡片封面用：MM-DD
+function shortDate(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  const mm = String(date.getMonth() + 1).padStart(2, '0')
+  const dd = String(date.getDate()).padStart(2, '0')
+  return `${mm}-${dd}`
+}
+
+// 卡片 meta 用：HH:mm
+function shortTime(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
 // 将后端状态转换为用户能看懂的文字
 function statusText(status) {
   const statusMap = {
@@ -44,6 +69,30 @@ function statusText(status) {
 function failureInfo(paper) {
   return getParseFailureInfo(paper?.parseError)
 }
+
+const readyCount = computed(
+  () => papers.value.filter((paper) => paper.parseStatus === 'ready').length
+)
+
+const filteredPapers = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase()
+
+  return papers.value.filter((paper) => {
+    const title = (paper.title || paper.filename || '').toLowerCase()
+
+    let matchStatus = true
+    if (statusFilter.value === 'ready') {
+      matchStatus = paper.parseStatus === 'ready'
+    } else if (statusFilter.value === 'parsing') {
+      matchStatus = ['pending', 'parsing'].includes(paper.parseStatus)
+    } else if (statusFilter.value === 'failed') {
+      matchStatus = paper.parseStatus === 'failed'
+    }
+
+    const matchText = !query || title.includes(query)
+    return matchStatus && matchText
+  })
+})
 
 // 列表接口不返回 parseError，已失败的文献需补查详情，
 // 才能在卡片上展示「无文字层 / 超时」等具体原因（含刷新页面后的旧失败记录）。
@@ -195,313 +244,212 @@ onUnmounted(() => {
 
 <template>
   <main class="library-page">
-    <header class="page-header">
-      <div>
-        <p class="eyebrow">PAPERMIND</p>
-        <h1>我的文献</h1>
-        <p class="subtitle">管理已上传的论文，查看解析进度。</p>
-      </div>
-
-      <button
-        class="refresh-button"
-        :disabled="loading || refreshing"
-        @click="handleRefresh"
-      >
-        {{ refreshing ? '刷新中…' : '刷新列表' }}
-      </button>
-    </header>
-
-    <!-- 加载状态 -->
-    <section v-if="loading" class="state-card">
-      <p>正在加载文献列表…</p>
-    </section>
-
-    <!-- 错误状态 -->
-    <section v-else-if="errorMessage" class="state-card error-card">
-      <h2>暂时无法加载文献</h2>
-      <p>{{ errorMessage }}</p>
-      <button class="refresh-button" @click="handleRefresh">
-        重试
-      </button>
-    </section>
-
-    <!-- 空列表状态 -->
-    <section v-else-if="papers.length === 0" class="state-card">
-      <h2>还没有文献</h2>
-      <p>上传 PDF 后，文献会显示在这里。</p>
-      <a class="text-link" href="/">前往上传文献</a>
-    </section>
-
-    <!-- 文献列表 -->
-    <section v-else class="paper-list">
-      <article
-        v-for="paper in papers"
-        :key="paper.id"
-        class="paper-card"
-        :class="{ clickable: paper.parseStatus === 'ready' }"
-        @click="openPaper(paper)"
-      >
-        <div class="file-icon" aria-hidden="true">PDF</div>
-
-        <div class="paper-info">
-          <h2>{{ paper.title || paper.filename || '未命名文献' }}</h2>
-
-          <div class="paper-meta">
-            <span>
-              页数：{{ paper.pageCount ?? '暂不可用' }}
-            </span>
-            <span>上传时间：{{ formatDate(paper.createdAt) }}</span>
-          </div>
-
-          <div
-            class="status"
-            :class="`status-${paper.parseStatus || 'unknown'}`"
-          >
-            <span class="status-dot"></span>
-            {{ statusText(paper.parseStatus) }}
-          </div>
-
-          <template v-if="paper.parseStatus === 'failed'">
-            <p class="hint hint-title">
-              {{ failureInfo(paper).title }}
-            </p>
-            <p v-if="failureInfo(paper).suggestion" class="hint hint-suggestion">
-              {{ failureInfo(paper).suggestion }}
-            </p>
-          </template>
-          <p v-else-if="paper.parseStatus !== 'ready'" class="hint">
-            解析完成后即可进入阅读器。
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">02 / Library</p>
+          <h2 class="section-title">你的文献库</h2>
+          <p class="section-sub">
+            共 {{ total }} 篇 · {{ readyCount }} 篇可阅读
           </p>
         </div>
 
-        <span
-          v-if="paper.parseStatus === 'ready'"
-          class="open-arrow"
-          aria-hidden="true"
-        >
-          →
-        </span>
-      </article>
-    </section>
+        <div class="library-tools">
+          <label class="search">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.4" stroke="currentColor" stroke-width="1.3" />
+              <path
+                d="m10.4 10.4 3 3"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+              />
+            </svg>
+            <input
+              v-model="searchQuery"
+              type="search"
+              placeholder="搜索标题…"
+              aria-label="搜索文献标题"
+            />
+          </label>
 
-    <footer v-if="papers.length > 0" class="list-footer">
-      共 {{ total }} 篇文献（当前显示前 {{ papers.length }} 篇）
-    </footer>
+          <div class="filters" role="group" aria-label="按解析状态筛选">
+            <button
+              class="chip"
+              :class="{ 'is-active': statusFilter === 'all' }"
+              type="button"
+              @click="statusFilter = 'all'"
+            >
+              全部 <span class="count">{{ papers.length }}</span>
+            </button>
+            <button
+              class="chip"
+              :class="{ 'is-active': statusFilter === 'ready' }"
+              type="button"
+              @click="statusFilter = 'ready'"
+            >
+              可阅读 <span class="count">{{ readyCount }}</span>
+            </button>
+            <button
+              class="chip"
+              :class="{ 'is-active': statusFilter === 'parsing' }"
+              type="button"
+              @click="statusFilter = 'parsing'"
+            >
+              解析中
+            </button>
+            <button
+              class="chip"
+              :class="{ 'is-active': statusFilter === 'failed' }"
+              type="button"
+              @click="statusFilter = 'failed'"
+            >
+              失败
+            </button>
+          </div>
+
+          <button
+            class="btn btn-ghost btn-sm"
+            type="button"
+            :disabled="loading || refreshing"
+            @click="handleRefresh"
+          >
+            {{ refreshing ? '刷新中…' : '刷新' }}
+          </button>
+        </div>
+      </div>
+
+      <!-- 加载中 -->
+      <section v-if="loading" class="state-card">
+        <p>正在加载文献列表…</p>
+      </section>
+
+      <!-- 加载失败 -->
+      <section v-else-if="errorMessage" class="state-card is-error">
+        <h2>暂时无法加载文献</h2>
+        <p>{{ errorMessage }}</p>
+        <button class="btn btn-primary btn-sm" type="button" @click="handleRefresh">
+          重试
+        </button>
+      </section>
+
+      <!-- 一篇都没有 -->
+      <section v-else-if="papers.length === 0" class="state-card">
+        <h2>还没有文献</h2>
+        <p>上传 PDF 后，文献会出现在这里。</p>
+        <RouterLink class="btn btn-primary btn-sm" to="/">去上传第一篇</RouterLink>
+      </section>
+
+      <!-- 筛选后为空 -->
+      <section v-else-if="filteredPapers.length === 0" class="state-card">
+        <h2>没有匹配的文献</h2>
+        <p>换个关键词，或者把筛选切回「全部」。</p>
+        <button
+          class="btn btn-ghost btn-sm"
+          type="button"
+          @click="searchQuery = ''; statusFilter = 'all'"
+        >
+          清空筛选
+        </button>
+      </section>
+
+      <!-- 文献网格 -->
+      <section v-else class="paper-grid">
+        <article
+          v-for="(paper, index) in filteredPapers"
+          :key="paper.id"
+          class="paper-card"
+          :class="{ 'is-ready': paper.parseStatus === 'ready' }"
+          @click="openPaper(paper)"
+        >
+          <div class="cover" aria-hidden="true">
+            <span class="cover-num">{{ String(index + 1).padStart(2, '0') }}</span>
+            <span class="cover-kicker">{{ shortDate(paper.createdAt) }}</span>
+            <span class="cover-title">{{ paper.title || paper.filename || '未命名文献' }}</span>
+            <span class="cover-foot">PDF · {{ paper.pageCount ?? '—' }} P</span>
+          </div>
+
+          <div class="card-body">
+            <div class="card-top">
+              <span class="status" :class="`status-${paper.parseStatus || 'unknown'}`">
+                <i class="dot"></i>
+                {{ statusText(paper.parseStatus) }}
+              </span>
+              <span class="card-date">{{ shortTime(paper.createdAt) }}</span>
+            </div>
+
+            <h3 class="card-title">
+              {{ paper.title || paper.filename || '未命名文献' }}
+            </h3>
+
+            <p class="card-meta">
+              {{ paper.pageCount ?? '—' }} 页 · {{ formatDate(paper.createdAt) }}
+            </p>
+
+            <template v-if="paper.parseStatus === 'failed'">
+              <p class="card-hint is-error">{{ failureInfo(paper).title }}</p>
+              <p v-if="failureInfo(paper).suggestion" class="card-hint">
+                {{ failureInfo(paper).suggestion }}
+              </p>
+            </template>
+            <p v-else-if="paper.parseStatus !== 'ready'" class="card-hint">
+              解析完成后即可进入阅读器。
+            </p>
+
+            <span v-if="paper.parseStatus === 'ready'" class="card-open">
+              进入阅读
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2.5 8h10M9 4.5 12.5 8 9 11.5"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <span v-else class="card-open is-muted">完成后可阅读</span>
+          </div>
+        </article>
+      </section>
+
+      <div v-if="papers.length > 0" class="list-foot">
+        <span>共 {{ total }} 篇 · 显示前 {{ papers.length }} 篇</span>
+        <RouterLink to="/">继续上传 →</RouterLink>
+      </div>
+    </div>
   </main>
 </template>
 
 <style scoped>
 .library-page {
-  width: min(900px, calc(100% - 40px));
-  margin: 48px auto;
-  color: #202938;
+  padding: 56px 0 80px;
 }
 
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 28px;
-}
-
-.eyebrow {
-  margin: 0 0 8px;
-  color: #64748b;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 2px;
-}
-
-h1 {
-  margin: 0;
-  font-size: 30px;
-}
-
-.subtitle {
-  color: #64748b;
-  margin-top: 10px;
-}
-
-.refresh-button {
-  padding: 10px 16px;
-  border: 1px solid #d5dce5;
-  border-radius: 8px;
-  background: white;
-  color: #202938;
-  cursor: pointer;
-}
-
-.refresh-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-.state-card {
-  padding: 36px 24px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  text-align: center;
-  background: #fff;
-}
-
-.state-card h2 {
-  font-size: 18px;
-}
-
-.state-card p {
-  color: #64748b;
-  overflow-wrap: anywhere;
-}
-
-.error-card {
-  border-color: #fecaca;
-}
-
-.text-link {
-  color: #2563eb;
-}
-
-.paper-list {
-  display: grid;
-  gap: 14px;
-}
-
-.paper-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 18px;
-  padding: 22px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: white;
-  transition: border-color 0.2s, box-shadow 0.2s;
-}
-
-.paper-card.clickable {
-  cursor: pointer;
-}
-
-.paper-card.clickable:hover {
-  border-color: #93b4f5;
-  box-shadow: 0 5px 18px rgb(15 23 42 / 6%);
-}
-
-.file-icon {
-  flex-shrink: 0;
-  padding: 12px 8px;
-  border-radius: 8px;
-  background: #fff1f2;
-  color: #be123c;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.paper-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.paper-info h2 {
-  margin: 0 0 12px;
-  font-size: 17px;
-  overflow-wrap: anywhere;
-}
-
-.paper-meta {
+.library-tools {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
-  color: #64748b;
-  font-size: 13px;
-}
-
-.status {
-  display: flex;
   align-items: center;
-  gap: 7px;
-  margin-top: 14px;
-  font-size: 13px;
-  font-weight: 600;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #94a3b8;
-}
-
-.status-ready {
-  color: #15803d;
-}
-
-.status-ready .status-dot {
-  background: #22c55e;
-}
-
-.status-pending,
-.status-parsing {
-  color: #b45309;
-}
-
-.status-pending .status-dot,
-.status-parsing .status-dot {
-  background: #f59e0b;
-}
-
-.status-failed {
-  color: #b91c1c;
-}
-
-.status-failed .status-dot {
-  background: #ef4444;
-}
-
-.hint {
-  margin: 8px 0 0;
-  color: #64748b;
-  font-size: 12px;
-}
-
-.hint-title {
-  color: #b91c1c;
-  font-weight: 600;
-}
-
-.hint-suggestion {
-  color: #b45309;
-}
-
-.open-arrow {
-  color: #64748b;
-  font-size: 24px;
-}
-
-.list-footer {
-  margin-top: 20px;
-  color: #64748b;
-  font-size: 13px;
-  text-align: right;
-}
-
-@media (max-width: 600px) {
+@media (max-width: 860px) {
   .library-page {
-    margin: 28px auto;
+    padding: 36px 0 56px;
   }
 
-  .page-header {
-    align-items: flex-start;
+  .library-tools {
+    width: 100%;
+    justify-content: flex-start;
   }
 
-  .paper-card {
-    gap: 12px;
-    padding: 16px;
+  .search input {
+    width: 100%;
   }
 
-  .paper-meta {
-    flex-direction: column;
-    gap: 6px;
+  .search {
+    flex: 1;
   }
 }
 </style>

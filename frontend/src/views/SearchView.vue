@@ -77,229 +77,221 @@ function sourceLabel(src) {
 
 <template>
   <main class="search-page">
-    <header class="page-header">
-      <div>
-        <p class="eyebrow">PAPERMIND</p>
-        <h1>文献检索</h1>
-        <p class="subtitle">从开放学术库中搜索论文，一键导入并提问。</p>
-      </div>
-    </header>
-
-    <form class="search-bar" @submit.prevent="handleSearch">
-      <input
-        v-model="keyword"
-        class="search-input"
-        type="text"
-        placeholder="输入关键词，例如：attention is all you need"
-        :disabled="loading"
-      />
-      <select v-model="source" class="source-select" :disabled="loading">
-        <option value="arxiv">arXiv</option>
-      </select>
-      <button class="search-button" type="submit" :disabled="loading">
-        {{ loading ? '检索中…' : '检索' }}
-      </button>
-    </form>
-
-    <section v-if="degraded && items.length === 0" class="state-card warning-card">
-      <h2>外部学术库暂时不可用</h2>
-      <p>网络连接超时或上游服务暂时不可达，请稍后重试。</p>
-    </section>
-
-    <section v-else-if="errorMessage" class="state-card error-card">
-      <h2>检索失败</h2>
-      <p>{{ errorMessage }}</p>
-    </section>
-
-    <section v-else-if="loading" class="state-card">
-      <p>正在检索…</p>
-    </section>
-
-    <section v-else-if="searched && items.length === 0" class="state-card">
-      <h2>没搜到相关结果</h2>
-      <p>换个关键词试试。</p>
-    </section>
-
-    <section v-else class="result-list">
-      <div v-if="degraded" class="degraded-banner">
-        ⚠️ 外部学术库响应超时，以下为部分结果或缓存数据。
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">03 / Search</p>
+          <h2 class="section-title">找论文，从这里开始</h2>
+          <p class="section-sub">检索开放学术库，一键导入并直接提问。</p>
+        </div>
+        <p class="section-note">arXiv · 开放获取</p>
       </div>
 
-      <article v-for="(paper, idx) in items" :key="paper.arxivId || paper.doi || idx" class="result-card">
-        <div class="result-main">
-          <h2 class="result-title">{{ paper.title || '未命名文献' }}</h2>
+      <form class="search-bar" @submit.prevent="handleSearch">
+        <label class="search-field">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.4" stroke="currentColor" stroke-width="1.3" />
+            <path
+              d="m10.4 10.4 3 3"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linecap="round"
+            />
+          </svg>
+          <input
+            v-model="keyword"
+            type="text"
+            placeholder="输入关键词，例如：attention is all you need"
+            :disabled="loading"
+            aria-label="检索关键词"
+          />
+        </label>
 
-          <div class="result-meta">
-            <span>{{ formatAuthors(paper.authors) }}</span>
-            <span v-if="paper.year">{{ paper.year }}</span>
-            <span class="source-tag">{{ sourceLabel(paper.source) }}</span>
-            <span v-if="paper.pdfUrl" class="oa-tag">OA</span>
-            <span v-else class="no-oa-tag">非 OA</span>
+        <select v-model="source" class="source-select" :disabled="loading" aria-label="检索来源">
+          <option value="arxiv">arXiv</option>
+        </select>
+
+        <button class="btn btn-primary" type="submit" :disabled="loading">
+          {{ loading ? '检索中…' : '检索' }}
+        </button>
+      </form>
+
+      <section v-if="degraded && items.length === 0" class="state-card is-warning">
+        <h2>外部学术库暂时不可用</h2>
+        <p>网络连接超时或上游服务暂时不可达，请稍后重试。</p>
+      </section>
+
+      <section v-else-if="errorMessage" class="state-card is-error">
+        <h2>检索失败</h2>
+        <p>{{ errorMessage }}</p>
+      </section>
+
+      <section v-else-if="loading" class="state-card">
+        <p>正在检索…</p>
+      </section>
+
+      <section v-else-if="searched && items.length === 0" class="state-card">
+        <h2>没搜到相关结果</h2>
+        <p>换个关键词试试。</p>
+      </section>
+
+      <section v-else class="result-list">
+        <p v-if="degraded" class="degraded-banner">
+          外部学术库响应超时，以下为部分结果或缓存数据。
+        </p>
+
+        <article
+          v-for="(paper, idx) in items"
+          :key="paper.arxivId || paper.doi || idx"
+          class="result-card"
+        >
+          <div class="result-main">
+            <h3 class="result-title">{{ paper.title || '未命名文献' }}</h3>
+
+            <div class="result-meta">
+              <span>{{ formatAuthors(paper.authors) }}</span>
+              <span v-if="paper.year">{{ paper.year }}</span>
+              <span class="tag">{{ sourceLabel(paper.source) }}</span>
+              <span v-if="paper.pdfUrl" class="tag is-oa">OA</span>
+              <span v-else class="tag is-closed">非 OA</span>
+            </div>
+
+            <p v-if="paper.abstract" class="result-abstract">{{ paper.abstract }}</p>
           </div>
 
-          <p v-if="paper.abstract" class="result-abstract">{{ paper.abstract }}</p>
-        </div>
+          <div class="result-actions">
+            <button
+              class="btn btn-primary btn-sm"
+              :disabled="importingId !== null || !paper.pdfUrl"
+              @click="handleImport(paper)"
+            >
+              <template v-if="importingId === (paper.arxivId || paper.doi || paper.title)">
+                导入中…
+              </template>
+              <template v-else-if="!paper.pdfUrl">仅查看原文</template>
+              <template v-else>导入并提问</template>
+            </button>
+            <a
+              v-if="paper.landingUrl"
+              class="link-quiet"
+              :href="paper.landingUrl"
+              target="_blank"
+              rel="noopener"
+            >
+              查看原文 →
+            </a>
+          </div>
+        </article>
 
-        <div class="result-actions">
-          <button
-            class="import-button"
-            :disabled="importingId !== null || !paper.pdfUrl"
-            @click="handleImport(paper)"
-          >
-            <template v-if="importingId === (paper.arxivId || paper.doi || paper.title)">
-              导入中…
-            </template>
-            <template v-else-if="!paper.pdfUrl">
-              仅查看原文
-            </template>
-            <template v-else>
-              导入并提问
-            </template>
-          </button>
-          <a
-            v-if="paper.landingUrl"
-            class="text-link"
-            :href="paper.landingUrl"
-            target="_blank"
-            rel="noopener"
-          >查看原文</a>
+        <div v-if="items.length > 0" class="list-foot">
+          <span>共找到 {{ total }} 条 · 显示前 {{ items.length }} 条</span>
+          <RouterLink to="/library">去文献库 →</RouterLink>
         </div>
-      </article>
-
-      <footer v-if="items.length > 0" class="list-footer">
-        共找到 {{ total }} 条结果（当前显示前 {{ items.length }} 条）
-      </footer>
-    </section>
+      </section>
+    </div>
   </main>
 </template>
 
 <style scoped>
 .search-page {
-  width: min(900px, calc(100% - 40px));
-  margin: 48px auto;
-  color: #202938;
+  flex: 1;
+  padding: 44px 0 72px;
 }
 
-.page-header {
-  margin-bottom: 24px;
-}
-
-.eyebrow {
-  margin: 0 0 8px;
-  color: #64748b;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 2px;
-}
-
-h1 {
-  margin: 0;
-  font-size: 30px;
-}
-
-.subtitle {
-  color: #64748b;
-  margin-top: 10px;
-}
-
+/* 检索条 */
 .search-bar {
   display: flex;
+  align-items: center;
   gap: 10px;
-  margin-bottom: 24px;
+  margin-bottom: 26px;
+  padding: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 
-.search-input {
+.search-field {
+  position: relative;
+  display: flex;
   flex: 1;
-  padding: 12px 14px;
-  border: 1px solid #d5dce5;
-  border-radius: 8px;
-  font-size: 15px;
+  align-items: center;
+  min-width: 0;
+}
+
+.search-field svg {
+  position: absolute;
+  left: 12px;
+  width: 15px;
+  height: 15px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+
+.search-field input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px 0 36px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  font-size: 13.5px;
   outline: none;
 }
 
-.search-input:focus {
-  border-color: #2563eb;
+.search-field input::placeholder {
+  color: var(--ink-3);
+  opacity: 0.8;
 }
 
 .source-select {
-  padding: 12px 14px;
-  border: 1px solid #d5dce5;
-  border-radius: 8px;
-  background: white;
-  font-size: 15px;
-  cursor: pointer;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  outline: none;
 }
 
-.search-button {
-  padding: 12px 22px;
-  border: none;
-  border-radius: 8px;
-  background: #2563eb;
-  color: white;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
+.search-bar .btn {
+  height: 40px;
+  padding: 0 22px;
 }
 
-.search-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.state-card {
-  padding: 36px 24px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  text-align: center;
-  background: #fff;
-}
-
-.state-card h2 {
-  font-size: 18px;
-}
-
-.state-card p {
-  color: #64748b;
-}
-
-.error-card {
-  border-color: #fecaca;
-}
-
-.warning-card {
-  border-color: #fde68a;
-  background: #fffbeb;
+/* 结果列表 */
+.result-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .degraded-banner {
-  padding: 12px 16px;
-  margin-bottom: 16px;
-  border: 1px solid #fde68a;
-  border-radius: 8px;
-  background: #fffbeb;
-  color: #92400e;
-  font-size: 14px;
-}
-
-.result-list {
-  display: grid;
-  gap: 14px;
+  padding: 9px 12px;
+  border: 1px solid rgb(138 90 0 / 25%);
+  border-radius: var(--radius);
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 11.5px;
+  line-height: 1.5;
 }
 
 .result-card {
   display: flex;
-  align-items: flex-start;
   gap: 18px;
-  padding: 22px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: white;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color var(--dur-2) var(--ease),
+    box-shadow var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
 }
 
 .result-card:hover {
-  border-color: #93b4f5;
-  box-shadow: 0 5px 18px rgb(15 23 42 / 6%);
+  transform: translateY(-2px);
+  border-color: var(--line-2);
+  box-shadow: var(--shadow-1);
 }
 
 .result-main {
@@ -308,111 +300,113 @@ h1 {
 }
 
 .result-title {
-  margin: 0 0 12px;
+  margin-bottom: 8px;
+  font-family: var(--serif);
   font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
   overflow-wrap: anywhere;
 }
 
 .result-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
   align-items: center;
-  color: #64748b;
-  font-size: 13px;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+  font-size: 11px;
+  color: var(--ink-3);
 }
 
-.source-tag {
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: #eff6ff;
-  color: #1d4ed8;
-  font-weight: 600;
+.tag {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+  text-transform: uppercase;
 }
 
-.oa-tag {
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: #dcfce7;
-  color: #15803d;
-  font-weight: 600;
+.tag.is-oa {
+  border-color: rgb(47 107 79 / 30%);
+  background: var(--green-soft);
+  color: var(--green);
 }
 
-.no-oa-tag {
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: #f1f5f9;
-  color: #64748b;
-  font-weight: 600;
+.tag.is-closed {
+  border-color: rgb(161 43 34 / 25%);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .result-abstract {
-  margin: 12px 0 0;
-  color: #475569;
-  font-size: 13px;
-  line-height: 1.6;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
   overflow: hidden;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink-2);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 
 .result-actions {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  flex-shrink: 0;
   align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  width: 120px;
 }
 
-.import-button {
-  padding: 10px 16px;
-  border: none;
-  border-radius: 8px;
-  background: #2563eb;
-  color: white;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
+.link-quiet {
+  font-size: 11px;
+  color: var(--ink-3);
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
 }
 
-.import-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+.link-quiet:hover {
+  color: var(--accent);
 }
 
-.text-link {
-  color: #2563eb;
-  font-size: 13px;
-  text-decoration: none;
+/* 状态卡补充 */
+.state-card.is-warning {
+  border-color: rgb(138 90 0 / 35%);
+  background: var(--amber-soft);
 }
 
-.list-footer {
-  margin-top: 20px;
-  color: #64748b;
-  font-size: 13px;
-  text-align: right;
+.state-card.is-warning h2 {
+  color: var(--amber);
 }
 
-@media (max-width: 600px) {
+@media (max-width: 860px) {
   .search-page {
-    margin: 28px auto;
+    padding: 30px 0 52px;
   }
 
   .search-bar {
-    flex-direction: column;
+    flex-wrap: wrap;
+  }
+
+  .search-field {
+    flex: 1 1 100%;
   }
 
   .result-card {
     flex-direction: column;
-    gap: 14px;
-    padding: 16px;
+    gap: 12px;
   }
 
   .result-actions {
     flex-direction: row;
     align-items: center;
+    justify-content: flex-start;
+    width: auto;
   }
 }
 </style>

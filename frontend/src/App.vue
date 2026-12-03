@@ -1,13 +1,44 @@
+<script setup>
+import { useRouter } from 'vue-router'
+import { useAuth } from './composables/useAuth'
+
+const router = useRouter()
+const { auth, clearAuth, isAuthenticated } = useAuth()
+
+function handleLogout() {
+  clearAuth()
+  router.push('/login')
+}
+</script>
+
 <template>
   <div class="app">
-    <nav class="app-nav">
-      <span class="brand">PaperMind</span>
+    <nav class="site-nav">
+      <div class="container nav-inner">
+        <RouterLink class="brand" to="/library" aria-label="PaperMind 首页">
+          <span class="brand-mark" aria-hidden="true">P</span>
+          <span class="brand-text">
+            <span class="brand-name">PaperMind</span>
+            <span class="brand-sub">Paper Reading Desk</span>
+          </span>
+        </RouterLink>
 
-      <div class="nav-links">
-        <RouterLink to="/">上传文献</RouterLink>
-        <RouterLink to="/library">我的文献</RouterLink>
-        <RouterLink to="/search">检索</RouterLink>
-        <RouterLink to="/settings">设置</RouterLink>
+        <div class="nav-links">
+          <RouterLink class="nav-link" to="/">上传</RouterLink>
+          <RouterLink class="nav-link" to="/library">文献库</RouterLink>
+          <RouterLink class="nav-link" to="/search">检索</RouterLink>
+          <RouterLink class="nav-link" to="/settings">设置</RouterLink>
+        </div>
+
+        <div class="nav-actions">
+          <template v-if="isAuthenticated()">
+            <span class="nav-user">{{ auth.user?.username || auth.user?.email || '已登录' }}</span>
+            <button class="btn btn-ghost btn-sm" type="button" @click="handleLogout">
+              退出
+            </button>
+          </template>
+          <RouterLink v-else class="btn btn-ghost btn-sm" to="/login">登录</RouterLink>
+        </div>
       </div>
     </nav>
 
@@ -16,43 +47,26 @@
 </template>
 
 <style scoped>
-.app-nav {
+.app {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 16px 28px;
-  border-bottom: 1px solid #e2e8f0;
-  background: white;
+  flex: 1;
+  flex-direction: column;
 }
 
-.brand {
-  font-size: 18px;
-  font-weight: 700;
+.nav-user {
+  overflow: hidden;
+  max-width: 120px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.nav-links {
-  display: flex;
-  gap: 20px;
-}
-
-.nav-links a {
-  color: #64748b;
-  text-decoration: none;
-}
-
-.nav-links a.router-link-active {
-  color: #2563eb;
-  font-weight: 600;
-}
-
-@media (max-width: 480px) {
-  .app-nav {
-    padding: 14px 16px;
-  }
-
-  .nav-links {
-    gap: 12px;
+@media (max-width: 860px) {
+  .nav-user {
+    display: none;
   }
 }
 </style>
