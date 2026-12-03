@@ -1656,6 +1656,10 @@ onBeforeUnmount(() => {
 
 .text-layer :deep(::selection) {
   background: rgb(178 58 42 / 28%);
+  /* PDF 文字层只负责选区，选中时不能把字形显出来，否则会和 canvas 叠成重影 */
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  text-shadow: none;
 }
 
 /* ---------------- #41 / #59 引用高亮 ---------------- */
