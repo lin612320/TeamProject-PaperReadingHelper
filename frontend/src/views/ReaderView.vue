@@ -486,38 +486,57 @@ function flashPage(page) {
   }, 1200)
 }
 
-/** 点击引用：跳页 + 画半透明 bbox 框；无坐标时只跳页 */
+/** 点击引用：先画框（保证一定有反馈），再滚动到块位置；目标页没画就异步补画 */
 function jumpToCitation(cite) {
   if (!cite || !isValidPage(cite.page)) return
 
   const target = Math.floor(Number(cite.page))
-  goToPage(target)
+  const style = citationBoxStyle(cite)
 
-  // #60：目标页可能因缩放处于待重绘状态，跳页后立刻补画
-  if (!pdfLoading.value && !zooming.value) {
-    renderPage(target)
+  // 1) 先落框：不依赖任何异步渲染，点击必有反馈
+  clearCitationHighlight()
+  if (style) {
+    citationHighlight.value = {
+      page: target,
+      style,
+      // precise = 单栏细框；block = 双栏/复杂版面的整段框，用虚线区分
+      mode: cite.bboxMode === 'block' ? 'block' : 'precise',
+      key: ++citationHighlightSeq,
+    }
+    citationHighlightTimer = setTimeout(() => {
+      citationHighlight.value = null
+    }, 2800)
   }
 
-  clearCitationHighlight()
+  // 2) 定位：有 bbox 的 Y 坐标就滚到块顶（留 40px），否则只跳页
+  const container = scrollContainer.value
+  const pageEl = pageEls.get(target)
+  const bboxY0 = Number(cite.bboxY0)
+  const hasBlockY = !!style && Number.isFinite(bboxY0)
 
-   const style = citationBoxStyle(cite)
+  currentPage.value = target
+  pageInput.value = target
+
+  if (container && pageEl && hasBlockY) {
+    const top =
+      pageOffsetTop(pageEl, container) + bboxY0 * pageEl.offsetHeight - 40
+    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  } else {
+    goToPage(target)
+  }
+
   if (!style) {
+    // 后端没给坐标：契约要求只跳页 + 闪一下
     flashPage(target)
     return
   }
 
-  citationHighlight.value = {
-    page: target,
-    style,
-    // precise = 单栏细框；block = 双栏/复杂版面的整段框，用虚线区分
-    mode: cite.bboxMode === 'block' ? 'block' : 'precise',
-    key: ++citationHighlightSeq,
+  // 3) 目标页可能还没画/处于待重绘：异步补画，不阻塞已画出的框
+  if (!pdfLoading.value && !zooming.value) {
+    renderPage(target).catch(() => {
+      // 补画失败不影响已显示的高亮框
+    })
   }
-
-  // 2.8 秒后移除；快速连点会先清掉上一个 timer
-  citationHighlightTimer = setTimeout(() => {
-    citationHighlight.value = null
-  }, 2800)
 }
 
 // 缩放前记录「当前页 + 页内偏移比例」，重绘后滚回同一位置 
