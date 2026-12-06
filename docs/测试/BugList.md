@@ -2,7 +2,7 @@
 
 > P7 李义朋 · [#25](https://github.com/lin612320/TeamProject-PaperReadingHelper/issues/25) · **v1.13 · 2026-12-01** · 测试版本 `master`（容器化）
 > 版式：概览表（5 列，一屏可读）+ 每条明细分块。
-> **状态：35 条 · 已修复 29 · 不修复 2（BUG-012、BUG-030）· 待修复 4**（BUG-033 前端无来源选择、BUG-034 概括类召回、BUG-035 引用高亮、BUG-036 PDF 文件无 token）
+> **状态：36 条 · 已修复 31 · 不修复 2（BUG-012、BUG-030）· 待修复 3**（BUG-033 前端无来源选择、BUG-034 概括类召回、BUG-037 减少动画用户高亮不可见）
 > 分区：BUG-001～019 为 Alpha 段；**BUG-020～023 为 Beta 段**（2026-11-18 起，来自 P1 契约对账与用户视角自查）；**BUG-024~034 为 Beta 代码审查/实测项**（2026-11-23 起，Docker 起来后逐条实跑复核）
 
 ## 概览
@@ -42,10 +42,11 @@
 | BUG-032 | S2  | P4        | 已修复 | 检索 `total` 语义不一致 → 契约 1.3.5 写清单源/双源两种语义 |
 | BUG-033 | S2  | P2        | 待修复（需求缺口）  | 检索页来源下拉只有 arXiv：后端已支持 `openalex`/`all`，前端无入口，多源能力用户不可达                |
 | BUG-034 | S1  | P5        | 待修复        | 检索对概括类问题召回不足：多篇论文提问拿不到引用                                              |
-| BUG-035 | S1  | P2        | 待修复 | UI 重构后阅读页引用高亮消失：点击引用只跳页，不画 bbox 框 |
-| BUG-036 | S1  | P2        | 待修复 | 阅读器 PDF 文件请求未携带 Authorization，非 user1 论文空白/404 |
+| BUG-035 | S1  | P2        | 已修复 | UI 重构后阅读页引用高亮消失：点击引用只跳页，不画 bbox 框 |
+| BUG-036 | S1  | P2        | 已修复 | 阅读器 PDF 文件请求未携带 Authorization，非 user1 论文空白/404 |
+| BUG-037 | S2  | P2        | 待修复 | 启用减少动画（prefers-reduced-motion: reduce）时引用高亮不可见，普通用户正常 |
 
-**统计**：35 条 · 已修复 29 · 不修复 2（BUG-012、BUG-030）· 待修复 4
+**统计**：36 条 · 已修复 31 · 不修复 2（BUG-012、BUG-030）· 待修复 3
 
 级别：**S0** 主链断（演示走不通）· **S1** 验收不达标 · **S2** 体验或契约一致性
 （S = Severity，与分工编号 P1–P7 区分；归属列的 P3/P4 才是人）
@@ -579,7 +580,9 @@
 - **期望**：同类问题稳定返回 ≥1 条引用；若确实未涉及才拒答。
 - **关联**：#84/#85（已关）、B10-01、B10-02/03。
 
-### BUG-035 · UI 重构后阅读页引用高亮消失（S1 · P2 · 待修复）
+### BUG-035 · UI 重构后阅读页引用高亮消失（S1 · P2 · 已修复）
+
+> 2026-12-06 更新：#107 修复后普通用户已恢复；**减少动画用户仍不可见，另见 BUG-037**。
 
 - **发现**：2026-12-03 · P7 李义朋 · UI 重构（#105）后回归
 - **现象**：点击问答引用能跳到对应页，但页面上**不再绘制 bbox 高亮框**，也没有 2.8s 淡出；重构前 R-04 可见高亮。
@@ -588,7 +591,9 @@
 - **期望**：点击引用跳页并画框，约 2.8s 淡出；block/precise 样式正常。
 - **关联**：#105 UI 重构、R-04。
 
-### BUG-036 · 阅读器 PDF 文件请求未携带 Authorization，非 user1 论文空白/404（S1 · P2 · 待修复）
+### BUG-036 · 阅读器 PDF 文件请求未携带 Authorization，非 user1 论文空白/404（S1 · P2 · 已修复）
+
+> 2026-12-06 更新：`fix/reader-auth-file` 分支验证 paper 94 正常，**待合并 master**。
 
 - **发现**：2026-12-06 · P7 李义朋 · 阅读页排障
 - **现象**：登录 `beta_a` 打开 paper 94（`user_id=2`），PDF 区域空白；DevTools Network 显示 `GET /api/papers/94/file → 404`，发起者 `ReaderView-*.js`。同一接口用 beta_a token 手动请求返回 **200、1,881,727 B**。
@@ -597,6 +602,23 @@
 - **影响**：任何非 user1 论文打开为空白；user1 老论文正常，掩盖问题。
 - **期望**：阅读器加载 PDF 时带 `Authorization`（`httpHeaders` 或 fetch blob），与列表/问答同一身份。
 - **关联**：#69、#70、R-02/BUG-035。
+
+### BUG-037 · 启用减少动画（prefers-reduced-motion: reduce）时引用高亮不可见（S2 · P2 · 待修复）
+
+- **发现**：2026-12-06 · P7 李义朋 · 引用高亮排查
+- **现象**：同一篇 paper 94、同一条引用，普通用户能看到高亮；开启“减少动态效果”的浏览器中，`.citation-highlight` 元素存在、rect 约 575×523、坐标正确，但 `getComputedStyle(el).opacity` 在整个 2.8 秒内始终为 **0**，`animationName=citation-highlight-fade`；强制 `opacity:1` 后红框立即出现。
+- **根因**：`.citation-highlight` 使用 `animation: citation-highlight-fade 2.8s ease-out forwards`，关键帧 `100% { opacity: 0 }`；当 `prefers-reduced-motion: reduce` 生效时，动画被跳过/直接落到终帧，`forwards` 把元素固定在透明状态。默认样式又没有 `opacity: 1`。
+- **影响**：开启减少动画/无障碍设置的用户**完全看不到引用高亮**；普通用户正常。属于可访问性兼容缺陷。
+- **期望**：
+  ```css
+  .citation-highlight { opacity: 1; }
+  @keyframes citation-highlight-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .citation-highlight { animation: none !important; opacity: 1 !important; }
+  }
+  ```
+- **关联**：BUG-035、#107、R-04。
+
 
 ## 编号说明
 
@@ -619,3 +641,4 @@
 - BUG-034 为 Beta 复测期发现（2026-12-01）：B10-01 六篇论文（含 3 篇单栏）部分概括类问题拿不到引用，属检索召回缺陷（S1 · P5）。
 - BUG-035 为 UI 重构后回归（2026-12-03）：引用跳页正常但高亮框不再显示（S1 · P2）。
 - BUG-036 为 #69 合并后暴露（2026-12-06）：列表/上传带 token，PDF 文件请求仍匿名，非 user1 论文 404（S1 · P2）。
+- BUG-037 为 2026-12-06 发现：减少动画用户高亮 opacity 恒 0，普通用户正常（S2 · P2）。
