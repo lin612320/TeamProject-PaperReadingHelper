@@ -593,7 +593,7 @@
 
 ### BUG-036 · 阅读器 PDF 文件请求未携带 Authorization，非 user1 论文空白/404（S1 · P2 · 已修复）
 
-> 2026-12-06 更新：`fix/reader-auth-file` 分支验证 paper 94 正常，**待合并 master**。
+> 2026-12-06 更新：PR **#121** 已合并 master（`ReaderView` 已带 `httpHeaders`）；master 重建后复测 paper 94：`/api/papers/94/file` 返回 **200**、PDF 正常显示，**复测后通过**。
 
 - **发现**：2026-12-06 · P7 李义朋 · 阅读页排障
 - **现象**：登录 `beta_a` 打开 paper 94（`user_id=2`），PDF 区域空白；DevTools Network 显示 `GET /api/papers/94/file → 404`，发起者 `ReaderView-*.js`。同一接口用 beta_a token 手动请求返回 **200、1,881,727 B**。
