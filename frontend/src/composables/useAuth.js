@@ -17,6 +17,10 @@ function parse(raw) {
   }
 }
 
+// 最近一次登出的原因：'expired'（令牌失效 / 被其他标签页踢下线）| 'manual'（用户主动退出）。
+// 供 App.vue 的 token watch 决定是否弹「登录已失效」提示。
+let lastLogoutReason = 'expired'
+
 // 模块单例：所有组件共享同一份登录态，刷新后从 localStorage 恢复
 const auth = ref(parse(localStorage.getItem(STORAGE_KEY)))
 
@@ -32,6 +36,7 @@ if (typeof window !== 'undefined') {
 
 export function useAuth() {
   function setAuth(data) {
+    lastLogoutReason = 'expired'
     auth.value = {
       token: data?.token || '',
       user: data?.user || null,
@@ -40,7 +45,9 @@ export function useAuth() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(auth.value))
   }
 
-  function clearAuth() {
+  // reason: 'expired'（401 / 令牌失效）| 'manual'（用户点退出）
+  function clearAuth(reason = 'expired') {
+    lastLogoutReason = reason
     auth.value = { token: '', user: null, expiresAt: '' }
     localStorage.removeItem(STORAGE_KEY)
   }
@@ -49,5 +56,9 @@ export function useAuth() {
     return !!auth.value.token
   }
 
-  return { auth, setAuth, clearAuth, isAuthenticated }
+  function getLogoutReason() {
+    return lastLogoutReason
+  }
+
+  return { auth, setAuth, clearAuth, isAuthenticated, getLogoutReason }
 }

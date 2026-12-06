@@ -55,6 +55,13 @@ export function safeRedirect(raw, fallback = '/library') {
   return raw
 }
 
+// #70 统一跳登录：带上当前页作为 redirect，重新登录后可回原目标页。
+// 被 401 自动登出 / 路由守卫 / 多标签同步登出共用，避免各处手写 push。
+export function redirectToLogin(router, route) {
+  const current = route?.fullPath ? safeRedirect(route.fullPath, '/library') : '/library'
+  router.push({ path: '/login', query: { redirect: current } })
+}
+
 // #68 路由守卫：未登录访问受保护页 → 跳登录并带上原目标页；登录/注册是白名单
 router.beforeEach((to) => {
   const { isAuthenticated } = useAuth()
