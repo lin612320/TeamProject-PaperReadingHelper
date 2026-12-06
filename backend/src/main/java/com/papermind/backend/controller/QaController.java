@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import com.papermind.backend.common.UserContext;
 import com.papermind.backend.service.AiServiceClient;
+import com.papermind.backend.service.RecordService;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -42,6 +43,9 @@ public class QaController {
 
     @Autowired
     private AiServiceClient aiServiceClient;
+
+    @Autowired
+    private RecordService recordService;
 
     @Value("${app.qa.timeout-seconds:25}")
     private long qaTimeoutSeconds;
@@ -106,6 +110,13 @@ public class QaController {
         data.put("citations", aiResp.get("citations"));
         data.put("elapsedMs", aiResp.get("elapsedMs"));
         data.put("model", aiResp.get("model"));
+        // #112：问答成功后落库，失败路径不会走到这里
+        String answerText = data.get("answer") == null ? "" : String.valueOf(data.get("answer"));
+        if (!answerText.isEmpty()) {
+            recordService.recordQa(
+                UserContext.currentUserId(), paperId, question, answerText,
+                data.get("citations"), null);
+        }
         return ApiResponse.ok(data);
     }
 
