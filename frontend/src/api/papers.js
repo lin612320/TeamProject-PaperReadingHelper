@@ -2,7 +2,23 @@ import { useAuth } from '../composables/useAuth'
 
 const API_BASE = import.meta.env.VITE_API_BASE || ''
 
-const { auth } = useAuth()
+const { auth, clearAuth } = useAuth()
+
+// #70 并发请求可能同时拿到 401；只处理第一次，避免重复登出 / 重复弹提示。
+let handling401 = false
+function handleUnauthorized() {
+  if (handling401) return
+  handling401 = true
+  // clearAuth('expired') 会触发 App.vue 的 token watch → 跳登录页 + 弹「登录已失效」
+  clearAuth('expired')
+  setTimeout(() => {
+    handling401 = false
+  }, 1500)
+}
+
+function isUnauthorized(response, result) {
+  return response?.status === 401 || result?.code === 6002
+}
 
 // 受保护接口统一带令牌；每次请求实时读取当前 token（登出后不会带旧值）。
 // 无令牌时不带头，由后端按未授权处理。
@@ -92,6 +108,7 @@ async function request(url) {
   }
 
   if (!response.ok || !result || result.code !== 0) {
+    if (isUnauthorized(response, result)) handleUnauthorized()
     throw formatApiError(null, response, result)
   }
 
@@ -144,6 +161,8 @@ export function uploadPaper(file, onProgress) {
         resolve(result.data)
         return
       }
+
+      if (xhr.status === 401 || result?.code === 6002) handleUnauthorized()
 
       const statusFriendly = {
         400: '请求参数有误，请检查输入',
@@ -203,6 +222,7 @@ export async function askQuestion(paperId, question, aiConfig = null) {
   }
 
   if (!response.ok || !result || result.code !== 0) {
+    if (isUnauthorized(response, result)) handleUnauthorized()
     throw formatApiError(null, response, result)
   }
 
@@ -247,6 +267,7 @@ export async function importPaper(paperMeta) {
   }
 
   if (!response.ok || !result || result.code !== 0) {
+    if (isUnauthorized(response, result)) handleUnauthorized()
     throw formatApiError(null, response, result)
   }
 
@@ -290,6 +311,7 @@ export async function explainText(text, mode = 'translate', { paperId = null, co
   }
 
   if (!response.ok || !result || result.code !== 0) {
+    if (isUnauthorized(response, result)) handleUnauthorized()
     throw formatApiError(null, response, result)
   }
 

@@ -2,23 +2,30 @@
 import { watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuth } from './composables/useAuth'
+import { useToast } from './composables/useToast'
+import { redirectToLogin } from './router'
 
 const router = useRouter()
 const route = useRoute()
-const { auth, clearAuth, isAuthenticated } = useAuth()
+const { auth, clearAuth, isAuthenticated, getLogoutReason } = useAuth()
+const { toasts, dismiss, error: toastError } = useToast()
 
 function handleLogout() {
-  clearAuth()
-  router.push('/login')
+  clearAuth('manual')
 }
 
-// #69 多标签同步：其他标签页登出后（token 经 storage 事件同步为空），
-// 本页若停在受保护页则跳回登录页；登录/注册页不重复跳。
+// #69 多标签同步 + #70 失效登出：token 从有到无时统一跳登录页（带 redirect 回原页）。
+// reason=expired（401 / 被其他标签踢下线）时弹「登录已失效」；manual（主动退出）不弹。
 watch(
   () => auth.value.token,
   (token, prev) => {
-    if (prev && !token && route.path !== '/login' && route.path !== '/register') {
-      router.push('/login')
+    if (prev && !token) {
+      if (route.path !== '/login' && route.path !== '/register') {
+        redirectToLogin(router, route)
+      }
+      if (getLogoutReason() === 'expired') {
+        toastError('登录已失效，请重新登录')
+      }
     }
   }
 )
@@ -56,6 +63,19 @@ watch(
     </nav>
 
     <RouterView />
+
+    <div class="toast-host" aria-live="polite">
+      <div
+        v-for="t in toasts"
+        :key="t.id"
+        class="toast"
+        :class="`toast-${t.type}`"
+        role="alert"
+        @click="dismiss(t.id)"
+      >
+        {{ t.message }}
+      </div>
+    </div>
   </div>
 </template>
 
@@ -81,5 +101,44 @@ watch(
   .nav-user {
     display: none;
   }
+}
+
+/* 全局统一提示（#70）：跨路由存活，点击可关闭 */
+.toast-host {
+  position: fixed;
+  top: calc(var(--nav-h) + 12px);
+  right: 16px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+  min-width: 200px;
+  max-width: 360px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-2);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+  background: var(--surface);
+  color: var(--ink-2);
+  border: 1px solid var(--line);
+}
+
+.toast-error {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.toast-info {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--accent-2);
 }
 </style>
