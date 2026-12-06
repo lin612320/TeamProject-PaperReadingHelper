@@ -92,6 +92,9 @@ CREATE TABLE IF NOT EXISTS papers (
     arxiv_id          TEXT,
     external_url      TEXT,                                  -- 原文落地页；非 OA 时只给这个链接
 
+    -- ↓ RC（1.4.0）知识库归属；可空，为空一律视为「未分类」，历史数据不回填
+    kb_id             BIGINT,
+
     created_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
@@ -261,6 +264,104 @@ COMMENT ON TABLE annotation IS '批注与书签；Alpha 只建表不写入，RC 
 
 CREATE INDEX IF NOT EXISTS idx_annotation_paper_page
     ON annotation (paper_id, page);
+
+
+-- ============================================================================
+-- 表 5：knowledge_base —— 知识库（RC「个性化知识库」）
+-- 谁写：P4（建库/改名/删除）
+-- 谁读：P4（列表/浏览）、P3（前端展示）
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS knowledge_base (
+    id                BIGSERIAL    PRIMARY KEY,
+    user_id           BIGINT       NOT NULL
+                      REFERENCES users(id) ON DELETE CASCADE,
+    name              TEXT         NOT NULL,                 -- 库名，1-32 字
+    is_default        BOOLEAN      NOT NULL DEFAULT false,   -- true = 未分类，不可删不可改名
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
+
+    UNIQUE (user_id, name)                                  -- 同一用户下库名唯一
+);
+
+COMMENT ON TABLE  knowledge_base           IS '知识库；每个用户注册时自动建一个 is_default=true 的「未分类」';
+COMMENT ON COLUMN knowledge_base.is_default IS 'true = 未分类（不可删、不可改名）；false = 用户自建库';
+
+-- papers.kb_id 外键（papers 表建在前，这里补外键；幂等）
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_papers_kb') THEN
+        ALTER TABLE papers ADD CONSTRAINT fk_papers_kb
+            FOREIGN KEY (kb_id) REFERENCES knowledge_base(id);
+    END IF;
+END $$;
+
+
+-- ============================================================================
+-- 表 6：reading_event —— 阅读心跳（RC「学习记录反馈」）
+-- 谁写：P4（/reading/heartbeat 落库）
+-- 谁读：P4（日历/周报统计）
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS reading_event (
+    id                BIGSERIAL    PRIMARY KEY,
+    user_id           BIGINT       NOT NULL
+                      REFERENCES users(id) ON DELETE CASCADE,
+    paper_id          BIGINT       NOT NULL
+                      REFERENCES papers(id) ON DELETE CASCADE,
+    page              INT          NOT NULL CHECK (page >= 1),   -- 物理页码，1 起
+    duration_ms       BIGINT       NOT NULL,                     -- 本页停留毫秒
+    occurred_at       TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE reading_event IS '阅读心跳：一条 = 某论文某页的停留；duration_ms 由服务端做 5 分钟封顶、<1000ms 丢弃';
+
+CREATE INDEX IF NOT EXISTS idx_reading_event_user_time
+    ON reading_event (user_id, occurred_at DESC);
+
+
+-- ============================================================================
+-- 表 7：qa_record —— 问答记录（RC 词云/周报数据源）
+-- 谁写：P4（问答落库）
+-- 谁读：P4（词云/周报统计）
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS qa_record (
+    id                BIGSERIAL    PRIMARY KEY,
+    user_id           BIGINT       NOT NULL
+                      REFERENCES users(id) ON DELETE CASCADE,
+    paper_id          BIGINT
+                      REFERENCES papers(id) ON DELETE SET NULL,   -- 可空（多文献问答无单一来源）
+    question          TEXT         NOT NULL,                 -- 问题原文
+    answer            TEXT         NOT NULL,                 -- 答案
+    citations         JSONB,                                 -- 引用（Citation 数组）
+    keywords          JSONB,                                 -- 问题分词关键词
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE qa_record IS '问答记录；词云关键词取自 question 分词';
+
+CREATE INDEX IF NOT EXISTS idx_qa_record_user_time
+    ON qa_record (user_id, created_at DESC);
+
+
+-- ============================================================================
+-- 表 8：explain_record —— 划词记录（RC 词云/周报数据源）
+-- 谁写：P4（划词翻译/解释落库）
+-- 谁读：P4（词云/周报统计）
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS explain_record (
+    id                BIGSERIAL    PRIMARY KEY,
+    user_id           BIGINT       NOT NULL
+                      REFERENCES users(id) ON DELETE CASCADE,
+    paper_id          BIGINT
+                      REFERENCES papers(id) ON DELETE SET NULL,
+    text              TEXT         NOT NULL,                 -- 划词原文
+    mode              TEXT         NOT NULL,                 -- translate / explain
+    result            TEXT         NOT NULL,                 -- 译文 / 解释
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE explain_record IS '划词记录；词云术语取自 text';
+
+CREATE INDEX IF NOT EXISTS idx_explain_record_user_time
+    ON explain_record (user_id, created_at DESC);
 
 
 -- ============================================================================
