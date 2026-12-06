@@ -3,6 +3,7 @@ import { ref, computed, nextTick, onMounted, onBeforeUnmount, shallowRef, watch 
 import { useRoute } from 'vue-router'
 import { getPaper, askQuestion, explainText } from '../api/papers'
 import { useSettings } from '../composables/useSettings'
+import { useAuth } from '../composables/useAuth'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
@@ -10,6 +11,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 const route = useRoute()
 const { settings, isConfigured } = useSettings()
+const { auth } = useAuth()
 const paperId = Number(route.params.paperId)
 
 
@@ -238,8 +240,13 @@ function setPageEl(pageNumber, el) {
 async function openDocument() {
   const url = `${PDF_API_BASE}/api/papers/${encodeURIComponent(paperId)}/file`
 
+  // pdf.js 用自己的网络层拉 PDF，不会走 fetch 封装，也不会自动带令牌。
+  // 多用户隔离后不带令牌会被当成 legacy 用户，别人的论文直接 404（阅读页空白）。
+  const token = auth.value?.token
+  const httpHeaders = token ? { Authorization: `Bearer ${token}` } : {}
+
   try {
-    return await pdfjsLib.getDocument({ url }).promise
+    return await pdfjsLib.getDocument({ url, httpHeaders }).promise
   } catch (error) {
     if (!import.meta.env.DEV) throw error
 
