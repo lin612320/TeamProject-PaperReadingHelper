@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import com.papermind.backend.service.AiServiceClient;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.papermind.backend.service.RecordService;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -50,6 +51,9 @@ public class ExplainController {
 
     @Autowired
     private AiServiceClient aiServiceClient;
+
+    @Autowired
+    private RecordService recordService;
 
     @PostMapping
     public ApiResponse<Map<String, Object>> explain(@RequestBody Map<String, Object> body) {
@@ -121,6 +125,17 @@ public class ExplainController {
         data.put("explanation", aiResp.get("explanation") == null ? "" : aiResp.get("explanation"));
         data.put("mode", aiResp.get("mode") == null ? mode : aiResp.get("mode"));
         data.put("truncated", truncated);
+
+        // #112：划词成功后落库；AI 调用失败会抛异常，走不到这里，不会写脏记录
+        Object resultObj = "term".equals(mode) ? data.get("explanation") : data.get("translation");
+        String resultText = resultObj == null ? "" : String.valueOf(resultObj);
+        if (!resultText.isEmpty()) {
+            Object pid = req.get("paperId");
+            recordService.recordExplain(
+                UserContext.currentUserId(),
+                pid instanceof Number ? ((Number) pid).longValue() : null,
+                text, mode, resultText);
+        }
 
         log.info("explain done textLen={} mode={} truncated={} paperId={}",
             textLength, mode, truncated, req.get("paperId"));
