@@ -8,6 +8,7 @@ public enum ErrorCode {
     FILE_TOO_LARGE(1003, 400, "文件超过 50MB"),
     PAGE_OUT_OF_RANGE(1004, 400, "页码从 1 开始，超出文档页数"),
     PAPER_NOT_FOUND(2001, 404, "文献不存在"),
+    KB_NOT_FOUND(2001, 404, "知识库不存在"),
     PAPER_NOT_READY(2002, 409, "文献尚未解析完成，暂时无法提问"),
     EMPTY_QUESTION(2003, 422, "问题不能为空"),
     AI_SERVICE_ERROR(3001, 502, "AI 服务调用失败"),

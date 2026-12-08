@@ -3,6 +3,7 @@ package com.papermind.backend.controller;
 import com.papermind.backend.common.ApiResponse;
 import com.papermind.backend.common.BizException;
 import com.papermind.backend.common.ErrorCode;
+import com.papermind.backend.service.KnowledgeBaseService;
 import com.papermind.backend.service.PaperImportService;
 import com.papermind.backend.service.ParseService;
 import org.springframework.beans.factory.annotation.Value;
@@ -44,37 +45,66 @@ public class PaperController {
     private final JdbcTemplate jdbcTemplate;
     private final ParseService parseService;
     private final PaperImportService paperImportService;
+    private final KnowledgeBaseService knowledgeBaseService;
 
     public PaperController(JdbcTemplate jdbcTemplate,
                            ParseService parseService,
-                           PaperImportService paperImportService) {
+                           PaperImportService paperImportService,
+                           KnowledgeBaseService knowledgeBaseService) {
         this.jdbcTemplate = jdbcTemplate;
         this.parseService = parseService;
         this.paperImportService = paperImportService;
+        this.knowledgeBaseService = knowledgeBaseService;
     }
 
     @GetMapping
     public ApiResponse<Map<String, Object>> list(
         @RequestParam(defaultValue = "1") int page,
-        @RequestParam(defaultValue = "20") int size) {
+        @RequestParam(defaultValue = "20") int size,
+        @RequestParam(required = false) Long kbId) {
 
         if (page < 1 || size < 1 || size > 100) {
             throw new BizException(ErrorCode.INVALID_PARAM);
         }
 
-        List<Map<String, Object>> items = jdbcTemplate.queryForList(
-            "SELECT id, title, filename, "
-                + "page_count AS \"pageCount\", "
-                + "parse_status AS \"parseStatus\", "
-                + "source, "
-                + CREATED_AT_SQL
-                + "FROM papers WHERE user_id = ? "
-                + "ORDER BY created_at DESC LIMIT ? OFFSET ?",
-            UserContext.currentUserId(), size, (page - 1) * size);
+        long userId = UserContext.currentUserId();
+        int offset = (page - 1) * size;
 
-        Integer total = jdbcTemplate.queryForObject(
-            "SELECT count(*) FROM papers WHERE user_id = ?", Integer.class,
-            UserContext.currentUserId());
+        List<Map<String, Object>> items;
+        Integer total;
+
+        if (kbId == null) {
+            items = jdbcTemplate.queryForList(
+                "SELECT id, title, filename, "
+                    + "page_count AS \"pageCount\", "
+                    + "parse_status AS \"parseStatus\", "
+                    + "source, "
+                    + CREATED_AT_SQL
+                    + "FROM papers WHERE user_id = ? "
+                    + "ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                userId, size, offset);
+            total = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM papers WHERE user_id = ?", Integer.class, userId);
+        } else {
+            long targetKb = knowledgeBaseService.resolveForWrite(userId, kbId);
+            // 历史文献 kb_id 为空，按约定归入「未分类」，所以默认库要连 NULL 一起算
+            String filter = knowledgeBaseService.isDefault(userId, targetKb)
+                ? " AND (kb_id = ? OR kb_id IS NULL)"
+                : " AND kb_id = ?";
+
+            items = jdbcTemplate.queryForList(
+                "SELECT id, title, filename, "
+                    + "page_count AS \"pageCount\", "
+                    + "parse_status AS \"parseStatus\", "
+                    + "source, "
+                    + CREATED_AT_SQL
+                    + "FROM papers WHERE user_id = ?" + filter
+                    + " ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                userId, targetKb, size, offset);
+            total = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM papers WHERE user_id = ?" + filter,
+                Integer.class, userId, targetKb);
+        }
 
         Map<String, Object> data = new HashMap<>();
         data.put("total", total);
@@ -149,7 +179,9 @@ public class PaperController {
     }
 
     @PostMapping
-    public ApiResponse<Map<String, Object>> upload(@RequestParam("file") MultipartFile file) {
+    public ApiResponse<Map<String, Object>> upload(
+        @RequestParam("file") MultipartFile file,
+        @RequestParam(value = "kbId", required = false) Long kbId) {
 
         if (file.isEmpty()) {
             throw new BizException(ErrorCode.INVALID_PARAM);
@@ -182,11 +214,14 @@ public class PaperController {
             title = originalName;
         }
 
+        long userId = UserContext.currentUserId();
+        long targetKb = knowledgeBaseService.resolveForWrite(userId, kbId);
+
         Long newId = jdbcTemplate.queryForObject(
-            "INSERT INTO papers (user_id, title, filename, file_path, file_size_bytes, parse_status) "
-                + "VALUES (?, ?, ?, ?, ?, 'pending') RETURNING id",
+            "INSERT INTO papers (user_id, kb_id, title, filename, file_path, file_size_bytes, parse_status) "
+                + "VALUES (?, ?, ?, ?, ?, ?, 'pending') RETURNING id",
             Long.class,
-            UserContext.currentUserId(), title, originalName, savedName, file.getSize());
+            userId, targetKb, title, originalName, savedName, file.getSize());
 
         parseService.parseAsync(newId, target.getAbsolutePath());
 
@@ -214,6 +249,7 @@ public class PaperController {
                     + "arxiv_id AS \"arxivId\", "
                     + "external_url AS \"externalUrl\", "
                     + "file_size_bytes AS \"fileSize\", "
+                    + "kb_id AS \"kbId\", "
                     + CREATED_AT_SQL
                     + "FROM papers WHERE id = ? AND user_id = ?",
                 paperId, UserContext.currentUserId());
