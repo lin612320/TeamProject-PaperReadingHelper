@@ -33,6 +33,38 @@ OVERVIEW_EN_PATTERNS = (
     "what dataset", "conclusion", "key findings",
 )
 
+TERM_EXPLANATION_PREFIXES = (
+    "解释一下文中出现的", "解释文中出现的", "说明一下文中出现的",
+    "说明文中出现的", "解释一下", "解释", "说明一下", "说明",
+    "define ", "explain ",
+)
+TERM_QUESTION_MARKERS = (
+    "?", "？", "吗", "呢", "什么", "怎么", "如何", "为什么", "是否",
+    "哪些", "多少", "能否", "可否", "是不是", "怎样", "何时", "哪里",
+    "what ", "how ", "why ", "which ", "whether ",
+)
+
+
+def is_term_input(question):
+    """识别术语/短语及简短的术语解释请求，不接管常规问句。"""
+    text = (question or "").strip().lower()
+    if not text or len(text) > 48:
+        return False
+
+    for prefix in TERM_EXPLANATION_PREFIXES:
+        if text.startswith(prefix):
+            text = text[len(prefix):].strip()
+            break
+
+    if not text or any(marker in text for marker in TERM_QUESTION_MARKERS):
+        return False
+
+    # 短中文术语/短语；同时允许混合中英文缩写。
+    han_chars = re.findall(r"[㐀-鿿]", text)
+    latin_terms = re.findall(r"[a-z0-9]+(?:[-_/][a-z0-9]+)*", text)
+    return len(han_chars) <= 16 and len(latin_terms) <= 5
+
+
 class QaError(Exception):
     """问答链路异常。
 
@@ -197,7 +229,7 @@ def search_overview_chunks(paper_id, question, top_k=OVERVIEW_TOP_K):
     return merged
 
 
-def build_prompt(question, chunks, overview=False):
+def build_prompt(question, chunks, overview=False, term_input=False):
     """把检索片段和问题拼成 Prompt。"""
     parts = []
     for i in range(len(chunks)):
@@ -213,6 +245,15 @@ def build_prompt(question, chunks, overview=False):
             "只依据原文，不要使用原文之外的知识，不要编造或推测。"
             "如果片段不足以回答，仍然只输出这一句话，不要补充解释：本文未涉及该内容\n"
             "回答使用中文，简洁准确。"
+        )
+    elif term_input:
+        system = (
+            "你是严谨的论文阅读助手。用户输入的是术语、短语或简短的术语解释请求，"
+            "请将其理解为‘请解释该术语在本文中的含义’，用中文给出定义式回答。"
+            "优先依据给出的论文片段解释；可以解释片段明确支持的内容，不要因为问题简短或没有问号就直接拒答。"
+            "不得使用原文之外的论文事实，不要编造。若片段只支持部分解释，说明哪些内容无法从当前片段确认；"
+            "只有片段确实没有相关依据时，才只输出这一句话：本文未涉及该内容。"
+            "回答后可简短邀请用户继续询问更具体的问题。"
         )
     else:
         system = (
@@ -373,6 +414,7 @@ def answer_question(paper_id, question, top_k=3, max_citations=3,
     start = time.time()
 
     overview = is_overview_question(question)
+    term_input = is_term_input(question)
     if overview:
         chunks = search_overview_chunks(paper_id, question, OVERVIEW_TOP_K)
     else:
@@ -394,7 +436,7 @@ def answer_question(paper_id, question, top_k=3, max_citations=3,
         # 错误码受 frozen 契约约束仍用 LLM_TIMEOUT，但文案要说明慢在检索
         raise QaError("LLM_TIMEOUT", "检索阶段耗时超过预算")
 
-    messages = build_prompt(question, chunks, overview=overview)
+    messages = build_prompt(question, chunks, overview=overview, term_input=term_input)
     try:
         answer, usage = llm_client.chat(
             messages,
