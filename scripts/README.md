@@ -151,3 +151,41 @@ cd PaperMind
 3. 查四张表（papers / chunks / reading_session / annotation）是否都建出来
 4. 查 pgvector 扩展与 `chunks.embedding` 的维度
 5. 验级联删除、CHECK 约束是否真的生效
+
+---
+
+## backup.ps1 / restore.ps1 · 备份与还原（#93 #94）
+
+备份 PostgreSQL 数据与上传文件（uploads 卷），还原时按时间戳恢复。
+
+### 备份（一条命令）
+
+```powershell
+cd PaperMind
+.\scripts\backup.ps1
+```
+
+产物在 `backups\` 目录，文件名中间那串数字是时间戳：
+
+```text
+db-20261202-185907.sql          ← 数据库（pg_dump 导出的 SQL）
+uploads-20261202-185907.tar.gz  ← 上传文件（tar.gz 打包）
+```
+
+### 还原（带时间戳）
+
+```powershell
+cd PaperMind
+.\scripts\restore.ps1 20261202-185907
+```
+
+⚠️ 还原会**先清空当前数据库**（`DROP SCHEMA public CASCADE`）再从备份导入，属破坏性操作——**还原前先再备份一次兜底**。
+
+### 为什么不备份 hf-cache
+
+`hf-cache` 是 bge-m3 向量模型（约 2.2GB），可从 hf-mirror.com 重新下载；备份它只会让产物膨胀 2.2GB 且毫无意义，所以明确不备份。
+
+### 两个 PowerShell 坑（写这两个脚本时踩过）
+
+1. `.ps1` 必须存成 **UTF-8 带 BOM**（见本文件顶部说明），否则中文乱码报语法错误。
+2. 重定向「原始字节」（pg_dump / tar 输出）不能用 PowerShell 的 `>`——它会把输出转成 UTF-16、损坏二进制。要用 `cmd /c "命令 > 文件"` 来做重定向。

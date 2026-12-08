@@ -6,6 +6,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -33,6 +35,10 @@ public class ParseService {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    @Autowired
+    @Qualifier("strictHttpClient")
+    private java.net.http.HttpClient httpClient;
+
     @Async
     public void parseAsync(Long paperId, String filePath) {
         long startMs = System.currentTimeMillis();
@@ -56,12 +62,6 @@ public class ParseService {
                 String json = new com.fasterxml.jackson.databind.ObjectMapper()
                     .writeValueAsString(req);
 
-                java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
-                    .version(java.net.http.HttpClient.Version.HTTP_1_1)
-                    .connectTimeout(java.time.Duration.ofSeconds(3))
-                    .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
-                    .build();
-
                 java.net.http.HttpRequest httpRequest = java.net.http.HttpRequest.newBuilder()
                     .uri(java.net.URI.create(aiServiceUrl + "/internal/papers/parse"))
                     .timeout(java.time.Duration.ofSeconds(parseTimeoutSeconds))
@@ -71,7 +71,7 @@ public class ParseService {
                     .build();
 
                 java.net.http.HttpResponse<String> httpResponse =
-                    client.send(httpRequest, java.net.http.HttpResponse.BodyHandlers.ofString());
+                    httpClient.send(httpRequest, java.net.http.HttpResponse.BodyHandlers.ofString());
 
                 if (httpResponse.statusCode() != 200) {
                     throw new IllegalStateException("AI 服务返回 " + httpResponse.statusCode()

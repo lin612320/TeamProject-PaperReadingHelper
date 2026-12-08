@@ -9,6 +9,8 @@ import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import com.papermind.backend.common.UserContext;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -43,6 +45,13 @@ public class PaperImportService {
 
     @Value("${app.import.timeout-seconds:60}")
     private long importTimeoutSeconds;
+
+    @Autowired
+    @Qualifier("strictHttpClient")
+    private HttpClient httpClient;
+
+    @Autowired
+    private KnowledgeBaseService knowledgeBaseService;
 
     public PaperImportService(JdbcTemplate jdbcTemplate, ParseService parseService) {
         this.jdbcTemplate = jdbcTemplate;
@@ -103,20 +112,23 @@ public class PaperImportService {
         String filename = (arxivId.isEmpty() ? "imported" : arxivId) + ".pdf";
         String source = resolveSource(text(meta.get("source")), arxivId);
 
+        long userId = UserContext.currentUserId();
+        long targetKb = knowledgeBaseService.resolveForWrite(userId, parseLongOrNull(meta.get("kbId")));
+
         Long newId = jdbcTemplate.queryForObject(
             "INSERT INTO papers "
-                + "(user_id, title, filename, file_path, file_size_bytes, parse_status, source, arxiv_id, external_url, doi) "
-                + "VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) RETURNING id",
+                + "(user_id, kb_id, title, filename, file_path, file_size_bytes, parse_status, source, arxiv_id, external_url, doi) "
+                + "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) RETURNING id",
             Long.class,
-            UserContext.currentUserId(),
+            userId, targetKb,
             title, filename, savedName, pdf.length,
             source,
             arxivId.isEmpty() ? null : arxivId,
             landingUrl.isEmpty() ? null : landingUrl,
             doi.isEmpty() ? null : doi);
 
-        log.info("import ok arxivId={} paperId={} size={} source={}",
-            arxivId, newId, pdf.length, source);
+        log.info("import ok arxivId={} paperId={} size={} source={} kbId={}",
+            arxivId, newId, pdf.length, source, targetKb);
 
         parseService.parseAsync(newId, target.getAbsolutePath());
         return newId;
@@ -162,11 +174,6 @@ public class PaperImportService {
 
     private byte[] download(String url) {
         try {
-            HttpClient client = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
 
             String current = url;
             for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -181,7 +188,7 @@ public class PaperImportService {
                     .build();
 
                 HttpResponse<InputStream> response =
-                    client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                    httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
 
                 int status = response.statusCode();
                 if (status >= 300 && status < 400) {
@@ -234,6 +241,21 @@ public class PaperImportService {
 
     private String text(Object value) {
         return value == null ? "" : String.valueOf(value).trim();
+    }
+
+    private Long parseLongOrNull(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String s = String.valueOf(value).trim();
+        if (s.isEmpty()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(s);
+        } catch (NumberFormatException e) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "kbId 必须是数字");
+        }
     }
 
     private String normalizeArxivId(String raw) {

@@ -3,11 +3,15 @@
     PaperMind 一键启动（Windows / PowerShell 5.1）
 
 .DESCRIPTION
-    做四件事，每件都可单独跑：
+    做五件事，每件都可单独跑：
       1. 确认 Docker Desktop 在跑（没跑就拉起来，并等引擎就绪）
       2. docker compose up -d 起 5 个容器
       3. 等 5 个容器变 healthy
-      4. 自检：users 表在不在（不在就补跑幂等迁移）、后端接口通不通
+      4. 自检三处结构，缺了就补跑幂等迁移（都在仓库 scripts\ 下）：
+         · users 表            → migrate-users-1.1.0.sql（否则注册/登录 500）
+         · chunks.reading_order → 就地 ALTER（否则双栏阅读顺序永远不落库，且不报错）
+         · RC 四表 + papers.kb_id → migrate-rc-1.4.0.sql
+      5. 自检：8081 → backend 链路、端口收敛、对外探活
 
 .EXAMPLE
     .\start-papermind.ps1
@@ -206,6 +210,37 @@ if ($hasUsers -match 't') {
         docker compose exec -T postgres psql -U papermind -d papermind
     $hasUsers = (docker compose exec -T postgres psql -U papermind -d papermind -tAc "select to_regclass('public.users') is not null;" 2>$null)
     if ($hasUsers -match 't') { Ok '迁移完成，users 表已建' } else { Err '迁移失败，请手动检查'; exit 1 }
+}
+
+# ---------------------------------------------------------------- 6b. 自检：chunks.reading_order 列
+# 2026-12-07 双栏走查发现的坑：这一列在契约 1.3.0 就写了，但实际库里一直缺，
+# ai-service 检测到缺列只打 WARNING 就跳过（chunks.py:58–67），
+# 结果双栏阅读顺序永远不落库、citations[].readingOrder 恒为 null，且没有任何报错。
+Step '自检 chunks.reading_order 列（双栏阅读顺序的前置）'
+$hasOrder = (docker compose exec -T postgres psql -U papermind -d papermind -tAc "select count(*) from information_schema.columns where table_name='chunks' and column_name='reading_order';" 2>$null)
+if ("$hasOrder".Trim() -ne '0') {
+    Ok 'chunks.reading_order 已在，跳过'
+} else {
+    Warn 'chunks.reading_order 缺失 → 补列（幂等 ALTER）'
+    docker compose exec -T postgres psql -U papermind -d papermind -c "ALTER TABLE chunks ADD COLUMN IF NOT EXISTS reading_order INT;" 2>$null | Out-Null
+    $hasOrder = (docker compose exec -T postgres psql -U papermind -d papermind -tAc "select count(*) from information_schema.columns where table_name='chunks' and column_name='reading_order';" 2>$null)
+    if ("$hasOrder".Trim() -ne '0') {
+        Ok '补列完成'
+        Warn '注意：已解析的论文不会自动回填，需要重新解析才会写入 reading_order'
+    } else { Err '补列失败，请手动检查'; exit 1 }
+}
+
+# ---------------------------------------------------------------- 6c. 自检：RC 四张表（#111 地基）
+Step '自检 RC 四表 + papers.kb_id（RC 地基）'
+$rc = (docker compose exec -T postgres psql -U papermind -d papermind -tAc "select to_regclass('public.knowledge_base') is not null and to_regclass('public.reading_event') is not null and to_regclass('public.qa_record') is not null and to_regclass('public.explain_record') is not null;" 2>$null)
+if ($rc -match 't') {
+    Ok 'RC 四表已在，跳过迁移'
+} else {
+    Warn 'RC 四表缺失 → 补跑幂等迁移 scripts\migrate-rc-1.4.0.sql'
+    Get-Content (Join-Path $Repo 'scripts\migrate-rc-1.4.0.sql') -Raw -Encoding UTF8 |
+        docker compose exec -T postgres psql -U papermind -d papermind
+    $rc = (docker compose exec -T postgres psql -U papermind -d papermind -tAc "select to_regclass('public.knowledge_base') is not null and to_regclass('public.reading_event') is not null and to_regclass('public.qa_record') is not null and to_regclass('public.explain_record') is not null;" 2>$null)
+    if ($rc -match 't') { Ok '迁移完成，RC 四表已建' } else { Err '迁移失败，请手动检查'; exit 1 }
 }
 
 # ---------------------------------------------------------------- 7. 安全自检：端口收敛

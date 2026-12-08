@@ -13,6 +13,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import com.papermind.backend.service.AiServiceClient;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.papermind.backend.service.RecordService;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -45,6 +48,12 @@ public class ExplainController {
 
     @Value("${app.explain.timeout-seconds:12}")
     private long explainTimeoutSeconds;
+
+    @Autowired
+    private AiServiceClient aiServiceClient;
+
+    @Autowired
+    private RecordService recordService;
 
     @PostMapping
     public ApiResponse<Map<String, Object>> explain(@RequestBody Map<String, Object> body) {
@@ -117,6 +126,17 @@ public class ExplainController {
         data.put("mode", aiResp.get("mode") == null ? mode : aiResp.get("mode"));
         data.put("truncated", truncated);
 
+        // #112：划词成功后落库；AI 调用失败会抛异常，走不到这里，不会写脏记录
+        Object resultObj = "term".equals(mode) ? data.get("explanation") : data.get("translation");
+        String resultText = resultObj == null ? "" : String.valueOf(resultObj);
+        if (!resultText.isEmpty()) {
+            Object pid = req.get("paperId");
+            recordService.recordExplain(
+                UserContext.currentUserId(),
+                pid instanceof Number ? ((Number) pid).longValue() : null,
+                text, mode, resultText);
+        }
+
         log.info("explain done textLen={} mode={} truncated={} paperId={}",
             textLength, mode, truncated, req.get("paperId"));
 
@@ -124,53 +144,16 @@ public class ExplainController {
     }
 
     private Map<?, ?> callAiService(Map<String, Object> req) {
-        try {
-            String json = new com.fasterxml.jackson.databind.ObjectMapper()
-                .writeValueAsString(req);
+        AiServiceClient.AiResponse r = aiServiceClient.post(
+            "/internal/explain", req, explainTimeoutSeconds, "explain");
 
-            HttpClient client = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(3))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
-
-            HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(aiServiceUrl + "/internal/explain"))
-                .timeout(Duration.ofSeconds(explainTimeoutSeconds))
-                .header("Content-Type", "application/json; charset=utf-8")
-                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
-                .build();
-
-            HttpResponse<String> response = client.send(
-                request, HttpResponse.BodyHandlers.ofString());
-
-            Map<?, ?> aiResp = null;
-            try {
-                aiResp = new com.fasterxml.jackson.databind.ObjectMapper()
-                    .readValue(response.body(), Map.class);
-            } catch (Exception ignored) {
-            }
-
-            if (response.statusCode() != 200) {
-                Object code = aiResp == null ? null : aiResp.get("code");
-                log.error("ai explain failed status={} code={}", response.statusCode(), code);
-                throw new BizException(mapError(aiResp, response.statusCode()));
-            }
-
-            if (aiResp == null) {
-                throw new BizException(ErrorCode.AI_SERVICE_ERROR);
-            }
-            return aiResp;
-
-        } catch (java.net.http.HttpTimeoutException e) {
-            log.error("ai explain timeout", e);
-            throw new BizException(ErrorCode.AI_SERVICE_TIMEOUT);
-        } catch (BizException e) {
-            throw e;
-        } catch (Exception e) {
-            log.error("ai explain error", e);
+        if (r.status() != 200) {
+            throw new BizException(mapError(r.json(), r.status()));
+        }
+        if (r.json() == null) {
             throw new BizException(ErrorCode.AI_SERVICE_ERROR);
         }
+        return r.json();
     }
 
     private ErrorCode mapError(Map<?, ?> body, int status) {

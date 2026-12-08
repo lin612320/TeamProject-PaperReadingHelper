@@ -1,6 +1,7 @@
 """论文问答：检索 → Prompt → 大模型 → 答案与引用（#19）。"""
 
 import os
+import re
 import time
 
 from app.db.chunks import vector_to_string
@@ -229,6 +230,82 @@ def build_prompt(question, chunks, overview=False):
         {"role": "user", "content": user},
     ]
 
+_SNIPPET_LIMIT = 200
+_ABBREVIATIONS = frozenset({"e.g.", "i.e.", "et al.", "fig.", "eq.", "dr.",
+                            "mr.", "mrs.", "prof.", "vs.", "etc."})
+
+
+def _sentence_ends(text):
+    """查找中英文句末；跳过常见缩写、数字小数和英文缩写词。"""
+    ends = []
+    for match in re.finditer(r"[。！？!?]|\.(?=\s|$)", text):
+        pos = match.start()
+        if text[pos] == ".":
+            prefix = text[:pos + 1].lower()
+            if any(prefix.endswith(word) for word in _ABBREVIATIONS):
+                continue
+            if re.search(r"(?:\b[A-Za-z]\.){1,}$", text[:pos + 1]):
+                continue
+        ends.append(match.end())
+    return ends
+
+
+def _is_prose(text):
+    """排除明显的标题、公式、表格行；只使用原文，不改写。"""
+    value = text.strip()
+    if not value:
+        return False
+    if re.match(r"^(?:table|figure|fig\.|equation|算法|表|图)\s*\d", value, re.I):
+        return False
+    if re.match(r"^[*∗†‡#]|^(?:work done|corresponding author|equal contribution|"
+                r"code is available|simple query|straightforward query|complex query)\b", value, re.I):
+        return False
+    if re.search(r"https?://|www\.", value, re.I):
+        return False
+    if re.match(r"^(?:\d+(?:\.\d+)*\s+)?(?:abstract|introduction|conclusion|references|摘要|结论)\s*$", value, re.I):
+        return False
+    letters = sum(ch.isalpha() for ch in value)
+    if letters < 8 or letters / len(value) < 0.35:
+        return False
+    if len(re.findall(r"\d+(?:\.\d+)?%?", value)) >= 3 and letters / len(value) < 0.6:
+        return False
+    return True
+
+
+def _citation_snippet(content):
+    """选原文中不超过 200 字的完整句子或段落；无可靠候选返回空串。"""
+    if not content:
+        return ""
+    paragraphs = list(re.finditer(r"\S(?:.*?\S)?(?=[^\S\n]*\n[^\S\n]*\n|\s*$)", content, re.S))
+    for match in paragraphs:
+        paragraph = match.group().strip()
+        # PDF 页眉或标题可能与正文处于同一段；仅剥离明确的标题行。
+        paragraph = re.sub(
+            r"^(?:(?:\d+(?:\.\d+)*\s+)?(?:abstract|introduction|conclusion|"
+            r"references|摘要|结论)|\d+(?:\.\d+)*\s+[A-Za-z][^\n.!?]{0,70})\s*\n",
+            "", paragraph, flags=re.I,
+        ).lstrip()
+        if not _is_prose(paragraph):
+            continue
+        # overlap 可能从英文单词或半句中间开始；跳过该段首个句子。
+        start = 0
+        ends = _sentence_ends(paragraph)
+        if (paragraph[0].isascii() and paragraph[0].islower()) or paragraph[0] in "-–—":
+            if not ends:
+                continue
+            start = ends[0]
+            while start < len(paragraph) and paragraph[start].isspace():
+                start += 1
+        end = 0
+        for boundary in ends:
+            if start < boundary <= start + _SNIPPET_LIMIT:
+                end = boundary
+        candidate = paragraph[start:end].strip() if end else ""
+        if candidate and _is_prose(candidate):
+            return candidate
+    return ""
+
+
 def _build_citations(chunks, max_citations):
     citations = []
     citation_chunks = sorted(
@@ -239,10 +316,12 @@ def _build_citations(chunks, max_citations):
         ),
         reverse=True,
     )
-    for chunk in citation_chunks[:max_citations]:
-        snippet = chunk["content"].strip()
-        if len(snippet) > 200:
-            snippet = snippet[:200]
+    if max_citations <= 0:
+        return citations
+    for chunk in citation_chunks:
+        snippet = _citation_snippet(chunk["content"])
+        if not snippet:
+            continue
         citations.append({
             "page": chunk["page"],
             "snippet": snippet,
@@ -256,6 +335,8 @@ def _build_citations(chunks, max_citations):
             # 契约 1.3.0：引用所在 chunk 的页内阅读顺序，老数据可为 null
             "readingOrder": chunk.get("reading_order"),
         })
+        if len(citations) >= max_citations:
+            break
     return citations
 
 def _token_usage(usage):

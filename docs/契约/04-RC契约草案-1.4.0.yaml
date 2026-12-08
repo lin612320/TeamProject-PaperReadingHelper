@@ -1,0 +1,385 @@
+openapi: 3.0.3
+info:
+  title: PaperMind API · RC 期契约草案
+  version: 1.4.0-draft
+  description: |
+    **状态：草案（2026-12-03 起草，未冻结）。** 冻结须经 P1，且前提是 `#104` 三张记录表与知识库表已建。
+
+    本文件只写**相对 1.3.5-frozen 的新增与变更**，不重复已有接口。RC 开工前与 `01-api-contract.yaml` 合并，
+    合并后 01 升 1.4.0-frozen，本草案归档。
+
+    覆盖范围（对应 11-28 站会定的 RC 两大件）：
+    1. **个性化知识库**：建库/命名/删除、导入归属、按库浏览、`@` 二级选择的支撑接口、**多文献问答**
+    2. **学习记录反馈**：阅读心跳、学习日历、词云、周报与站内通知
+    3. **顺延项**：从 Beta 顺延过来的两项（见文件末尾 `x-deferred`）
+
+    约定沿用 01：ApiResponse 统一包装、时间为 Asia/Shanghai、错误结构化、越权一律 2001/404。
+
+servers:
+  - url: http://localhost:8081/api
+    description: 经前端 nginx 反代（对外仅 8081）
+
+# ============================================================================
+# 一、个性化知识库
+# ============================================================================
+paths:
+  /kb:
+    get:
+      tags: [knowledge-base]
+      summary: 列出当前用户的知识库（含每库篇数）
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: |
+            `items` 里必定包含一个 `isDefault: true` 的「未分类」，它不可删、不可改名。
+            新建用户注册时自动创建。
+    post:
+      tags: [knowledge-base]
+      summary: 新建知识库
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  description: 1–32 字；同一用户下唯一，重名回 1001
+      responses:
+        "200": { description: 返回新建的库 }
+        "400": { description: 1001 参数错误 / 重名 }
+
+  /kb/{kbId}:
+    patch:
+      tags: [knowledge-base]
+      summary: 改名
+      description: 改名后库内文献不变；「未分类」不可改名（回 1001）。
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: ok }
+        "404": { description: 2001 库不存在或不属于当前用户 }
+    delete:
+      tags: [knowledge-base]
+      summary: 删除知识库
+      description: |
+        **仅空库可删**；库内有文献时回 1001，提示先移走。「未分类」不可删。
+        越权与不存在同样回 2001/404，不得回 403。
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: ok }
+        "400": { description: 1001 非空库 }
+        "404": { description: 2001 }
+
+  /papers/{paperId}/siblings:
+    get:
+      tags: [knowledge-base]
+      summary: 取同库其它文献（供问答栏 `@` 二级下拉用）
+      description: |
+        返回与该论文同属一个知识库的其它文献（不含自己）。
+        前端 `@` 交互：一级列库 → 二级列该库内文章 → 多选（暂定最多 5 篇）。
+        该论文的库为「未分类」时，返回「未分类」内其它文献。
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: |
+            `items[]` 至少含 `id`、`title`、`pageCount`。
+        "404": { description: 2001 论文不存在或不属于当前用户 }
+
+# ---- 变更：POST /api/qa/ask 支持多文献 ----
+  /qa/ask:
+    post:
+      tags: [qa]
+      summary: 问答（1.4.0 起支持多文献）
+      description: |
+        **相对 1.3.5 的变更**：入参新增可选 `paperIds`（数组）。
+
+        - 不传 `paperIds`：行为与 1.3.5 **完全一致**（单篇问答），必须回归通过
+        - 传 1 篇：等价于单篇
+        - 传多篇：检索在**这些论文的合集中**进行，答案综合多篇，**每条引用必须带来源论文**
+
+        检索配额：多篇时**每篇最多贡献 2 条片段**，避免某一篇霸占上下文。
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                paperId:
+                  type: integer
+                  description: 单篇问答用；与 paperIds 二选一
+                paperIds:
+                  type: array
+                  items: { type: integer }
+                  description: 多文献问答用；长度 1–5；须全部属于当前用户
+                question: { type: string }
+      responses:
+        "200": { description: AskResult（Citation 结构见下） }
+        "404": { description: 2001 任一论文不存在或不属于当前用户 }
+
+# ============================================================================
+# 二、学习记录反馈
+# ============================================================================
+  /reading/heartbeat:
+    post:
+      tags: [stats]
+      summary: 阅读心跳（离开某一页时上报一次）
+      description: |
+        一条记录 = 一次「某论文某页的停留」。触发时机：翻页、滚出该页、页面隐藏/关闭。
+
+        **服务端必须做的两件事**：
+        1. `durationMs` 超过 **300000（5 分钟）** 时按 5 分钟计——防挂机刷时长
+        2. `durationMs` 小于 1000 的忽略（噪声，用户只是滑过）
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paperId, page, durationMs]
+              properties:
+                paperId: { type: integer }
+                page:
+                  type: integer
+                  description: 物理页码，1 起
+                durationMs:
+                  type: integer
+                  description: 本页停留毫秒
+      responses:
+        "200": { description: ok（只需返回 code=0，不返回业务数据） }
+
+  /stats/calendar:
+    get:
+      tags: [stats]
+      summary: 学习日历（按日聚合阅读量）
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: days
+          in: query
+          schema: { type: integer, default: 365, maximum: 365 }
+      responses:
+        "200":
+          description: |
+            `items[]`: `{ date: "2026-12-03", pages: 12, durationMs: 480000 }`
+            - `pages` = 当天 `(paper_id, page)` **去重**数
+            - `durationMs` = 当天停留毫秒之和（已按 5 分钟封顶）
+            前端按 `durationMs` 分 5 档着色；点某天再调 `/stats/day` 取明细。
+
+  /stats/day:
+    get:
+      tags: [stats]
+      summary: 某天读了什么（日历下钻）
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: "`items[]`: `{ paperId, title, pages, durationMs }`"
+
+  /stats/wordcloud:
+    get:
+      tags: [stats]
+      summary: 关键词词云
+      description: |
+        关键词来源：**问答问题分词（去停用词、去单字）+ 划词汇总术语**，取 Top 30。
+        窗口默认最近 30 天。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: days
+          in: query
+          schema: { type: integer, default: 30, maximum: 90 }
+      responses:
+        "200":
+          description: |
+            `items[]`: `{ word: "transformer", count: 12 }`
+            字号与 `count` 正相关；点词调 `/stats/wordcloud/{word}/sources` 取来源。
+
+  /stats/wordcloud/{word}/sources:
+    get:
+      tags: [stats]
+      summary: 某关键词的来源记录
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: |
+            `items[]`: `{ kind: "qa"|"explain", refId, paperId, title, snippet, createdAt }`
+            `kind=qa` 时 `snippet` 取问题原文；`kind=explain` 时取划词文本。
+
+  /weekly:
+    get:
+      tags: [stats]
+      summary: 周报列表（按期倒序）
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: "`items[]`: `{ id, weekStart, createdAt, summary }`"
+
+  /weekly/{id}:
+    get:
+      tags: [stats]
+      summary: 周报详情
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: WeekReport（结构见下） }
+
+  /notifications:
+    get:
+      tags: [stats]
+      summary: 站内通知（周报生成后写一条）
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: "`items[]`: `{ id, type: \"weekly_report\", refId, text, read, createdAt }`；`unread` 为未读数"
+
+# ============================================================================
+# 三、数据结构
+# ============================================================================
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    KnowledgeBase:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string, example: 我的毕设文献 }
+        isDefault:
+          type: boolean
+          description: 为 true 的是「未分类」，不可删不可改名
+        paperCount: { type: integer }
+
+    Citation:
+      type: object
+      description: |
+        **相对 1.3.5 的变更**：新增 `paperId`、`paperTitle`、`spans`。
+
+        - `paperId` / `paperTitle`：可空。**为空表示"当前正在读的那一篇"**（单篇问答的老行为，向后兼容）
+        - `spans`：可空。为空时前端退回用 `bboxX0..Y1` 画单框；有值时画多个框（chunk 内部若跨栏/跨块，一段一个框）
+      required: [page, snippet]
+      properties:
+        page: { type: integer, description: 引用所在页（1 起） }
+        snippet: { type: string, description: 引用原文片段（≤200 字，按句末截断） }
+        chunkId: { type: integer }
+        readingOrder: { type: integer, nullable: true }
+        paperId:
+          type: integer
+          nullable: true
+          description: 引用来源论文；空 = 当前篇
+        paperTitle:
+          type: string
+          nullable: true
+        bboxX0: { type: number, nullable: true }
+        bboxY0: { type: number, nullable: true }
+        bboxX1: { type: number, nullable: true }
+        bboxY1: { type: number, nullable: true }
+        bboxMode:
+          type: string
+          nullable: true
+          enum: [precise, block]
+          description: 口径同 1.3.1（按精度，与单双栏无关）
+        spans:
+          type: array
+          nullable: true
+          description: 段级框列表；为空表示只有 `bboxX0..Y1` 一个并集框
+          items:
+            type: object
+            properties:
+              page: { type: integer }
+              bboxX0: { type: number }
+              bboxY0: { type: number }
+              bboxX1: { type: number }
+              bboxY1: { type: number }
+              bboxMode: { type: string, enum: [precise, block] }
+
+    WeekReport:
+      type: object
+      properties:
+        id: { type: integer }
+        weekStart:
+          type: string
+          format: date
+          description: 周一
+        stats:
+          type: object
+          properties:
+            papers: { type: integer, description: 当周读过且累计停留 ≥60 秒的论文去重数 }
+            pages: { type: integer, description: 当周 (paper_id, page) 去重数 }
+            durationMs: { type: integer }
+            qaCount: { type: integer }
+            explainCount: { type: integer }
+            keywords:
+              type: array
+              items: { type: string }
+              description: Top 10
+        compare:
+          type: object
+          description: 与上一周同指标比较，值为百分比变化（可为负）
+          properties:
+            papers: { type: number }
+            pages: { type: number }
+            durationMs: { type: number }
+        empty:
+          type: boolean
+          description: 当周零记录时仍生成，此时为 true，正文固定为「本周没有学习记录」
+
+# ============================================================================
+# 四、约定
+# ============================================================================
+x-conventions:
+  knowledge_base:
+    default_kb: 每个用户注册时自动创建「未分类」（isDefault=true），不可删不可改名
+    name_unique: 同一 user_id 下库名唯一；重名回 1001
+    delete_rule: 仅空库可删；非空回 1001
+    papers_kb: papers.kb_id 可空，为空一律视为「未分类」（历史数据不回填）
+    at_scope: "以 @ 触发，一次只能在一个库内选文章，**不支持跨库混选**；最多 5 篇"
+
+  qa_multi_paper:
+    param: paperIds（可选，1–5 篇）
+    compat: 不传 paperIds 时行为必须与 1.3.5 完全一致，作为回归项
+    quota: 多篇时每篇最多贡献 2 条片段
+    citation_source: 多文献问答时 Citation.paperId / paperTitle **必填**；单篇时可为空
+
+  reading_heartbeat:
+    trigger: 翻页 / 滚出该页 / 页面隐藏或关闭
+    cap: durationMs > 300000 按 300000 计
+    ignore: durationMs < 1000 丢弃
+    unit: 一条记录 = 一次「某论文某页的停留」
+
+  stats:
+    calendar_pages: 当天 (paper_id, page) 去重数
+    calendar_duration: 当天 durationMs 之和（已封顶）
+    wordcloud_window: 默认 30 天
+    weekly_schedule: 每周日 22:00 生成上一周（周一到周日）
+    weekly_idempotent: 同一 user_id + week_start 只生成一份
+    weekly_empty: 零记录也生成，empty=true
+
+  deferred:
+    # 从 Beta 顺延到 RC 的两项——**不涉接口，不进本契约**
+    - item: 双栏页「当前栏」判定（Beta #61）
+      reason: 纯前端渲染行为，无接口变更
+      owner: P2
+    - item: 缩放 50%/200% 定位重算（Beta #63）
+      reason: 纯前端定位算法，无接口变更
+      owner: P2
+
+  not_in_rc:
+    # 明确不做，防止评审时被当成漏项
+    - "跨库 @ 混选"
+    - 段级检索（检索单位仍为 chunk，不做句级）
+    - 周报邮件 / 微信投递（只做站内通知）
+    - 自定义统计周期（只做自然周）
+    - 知识库共享 / 协作
+    - 跨用户对比排行
