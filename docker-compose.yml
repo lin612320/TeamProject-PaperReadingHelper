@@ -67,6 +67,7 @@ services:
       # 放宽到 30 秒（每次 15 秒），2026-11-18 实测可稳定返回
       APP_SEARCH_TIMEOUT_SECONDS: ${APP_SEARCH_TIMEOUT_SECONDS:-30}
       AI_SERVICE_URL: http://ai-service:8000
+      AUTH_ENFORCE: ${AUTH_ENFORCE:-false}
     volumes:
       - uploads:/app/uploads
     healthcheck:
