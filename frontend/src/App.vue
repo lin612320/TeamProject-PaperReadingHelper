@@ -47,6 +47,7 @@ watch(
           <RouterLink class="nav-link" to="/">上传</RouterLink>
           <RouterLink class="nav-link" to="/library">文献库</RouterLink>
           <RouterLink class="nav-link" to="/search">检索</RouterLink>
+          <RouterLink class="nav-link" to="/records">学习记录</RouterLink>
           <RouterLink class="nav-link" to="/settings">设置</RouterLink>
         </div>
 
