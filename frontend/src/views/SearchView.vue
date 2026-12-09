@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { searchPapers, importPaper } from '../api/papers'
 
@@ -14,6 +14,12 @@ const errorMessage = ref('')
 const degraded = ref(false)
 const importingId = ref(null)
 const searched = ref(false)
+
+// 页头说明随所选来源变化
+const sourceNote = computed(() => {
+  if (source.value === 'all') return 'arXiv + OpenAlex · 开放获取'
+  return `${sourceLabel(source.value)} · 开放获取`
+})
 
 async function handleSearch() {
   const kw = keyword.value.trim()
@@ -38,6 +44,14 @@ async function handleSearch() {
     loading.value = false
   }
 }
+
+// #110 切换来源后自动重新检索，避免停留在上一来源的结果（不串结果）。
+// 仅当有关键词且不在加载中时触发；空关键词不检索（由 handleSearch 校验）。
+watch(source, () => {
+  if (keyword.value.trim() && !loading.value) {
+    handleSearch()
+  }
+})
 
 async function handleImport(paper) {
   if (importingId.value !== null) return
@@ -68,6 +82,7 @@ function sourceLabel(src) {
   const map = {
     arxiv: 'arXiv',
     openalex: 'OpenAlex',
+    all: '全部',
     semanticscholar: 'Semantic Scholar',
     crossref: 'Crossref',
   }
@@ -84,7 +99,7 @@ function sourceLabel(src) {
           <h2 class="section-title">找论文，从这里开始</h2>
           <p class="section-sub">检索开放学术库，一键导入并直接提问。</p>
         </div>
-        <p class="section-note">arXiv · 开放获取</p>
+        <p class="section-note">{{ sourceNote }}</p>
       </div>
 
       <form class="search-bar" @submit.prevent="handleSearch">
@@ -109,6 +124,8 @@ function sourceLabel(src) {
 
         <select v-model="source" class="source-select" :disabled="loading" aria-label="检索来源">
           <option value="arxiv">arXiv</option>
+          <option value="openalex">OpenAlex</option>
+          <option value="all">全部</option>
         </select>
 
         <button class="btn btn-primary" type="submit" :disabled="loading">
@@ -184,7 +201,7 @@ function sourceLabel(src) {
         </article>
 
         <div v-if="items.length > 0" class="list-foot">
-          <span>共找到 {{ total }} 条 · 显示前 {{ items.length }} 条</span>
+          <span>约找到 {{ total }} 条 · 显示前 {{ items.length }} 条</span>
           <RouterLink to="/library">去文献库 →</RouterLink>
         </div>
       </section>

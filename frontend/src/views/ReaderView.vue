@@ -193,6 +193,7 @@ async function ensureTextLayer(pageNumber, epoch = renderEpoch) {
     // 用 clientWidth（不含 border），避免边框导致的偏移
     const displayScale = canvas.clientWidth / pageWidth
     textLayerEl.style.setProperty('--total-scale-factor', displayScale)
+    if (pageNumber === currentPage.value) updateColumn()
   })
 }
 
@@ -208,6 +209,9 @@ const currentPage = ref(1)
 const pageInput = ref(1)
 const editingPage = ref(false)
 const zooming = ref(false)
+
+// #61：轻量 chunk 列表（按页缓存）与当前栏
+const currentColumn = ref('')
 
 let scrollRafId = 0
 
@@ -240,8 +244,8 @@ function setPageEl(pageNumber, el) {
 async function openDocument() {
   const url = `${PDF_API_BASE}/api/papers/${encodeURIComponent(paperId)}/file`
 
-  // pdf.js 用自己的网络层拉 PDF，不会走 fetch 封装，也不会自动带令牌。
-  // 多用户隔离后不带令牌会被当成 legacy 用户，别人的论文直接 404（阅读页空白）。
+  // pdf.js 走自己的网络层拉 PDF，不经过 api 的 fetch 封装，不会自动带令牌；
+  // 多用户隔离后不带令牌会被当成 legacy 用户，别人的论文直接 404（阅读页空白）
   const token = auth.value?.token
   const httpHeaders = token ? { Authorization: `Bearer ${token}` } : {}
 
@@ -314,6 +318,7 @@ async function renderAllPages({ resetProgress = true } = {}) {
   }
 }
 
+// #61：拉一次轻量 chunk 列表，按页缓存，供滚动时判定当前栏
 async function loadDocument() {
   // 切换文档时作废一切在跑的渲染任务
   renderEpoch += 1
@@ -332,7 +337,11 @@ async function loadDocument() {
   clearTextLayers()
   currentPage.value = 1
   pageInput.value = 1
+  currentColumn.value = ''
   clearCitationHighlight()
+
+  // #61：并行拉 chunk 列表；失败只降级，不阻塞阅读
+  // #61: text-layer approximation; do not request backend chunks.
 
   try {
     pdfDoc.value = await openDocument()
@@ -371,6 +380,92 @@ function updateCurrentPage() {
   }
 
   currentPage.value = page
+  updateColumn()
+}
+
+// #61：当前栏 —— 降级为「x 坐标几何近似」：用文字层文字块相对页面中线的位置
+// 判断左/右栏；单栏页（没有栏间空白）直接不显示，与接入 #61 之前一致。
+function updateColumn() {
+  const container = scrollContainer.value
+  const pageEl = pageEls.get(currentPage.value)
+  const textLayerEl = textLayerEls.get(currentPage.value)
+
+  if (!container || !pageEl || !textLayerEl) {
+    currentColumn.value = ''
+    return
+  }
+
+  const spans = Array.from(textLayerEl.querySelectorAll('span'))
+  if (spans.length === 0) {
+    currentColumn.value = ''
+    return
+  }
+
+  const pageRect = pageEl.getBoundingClientRect()
+  const stageRect = container.getBoundingClientRect()
+  if (pageRect.width < 10 || stageRect.height < 10) {
+    currentColumn.value = ''
+    return
+  }
+
+  const midX = pageRect.left + pageRect.width / 2
+  const rects = []
+
+  for (const span of spans) {
+    if (!(span.textContent || '').trim()) continue
+    const rect = span.getBoundingClientRect()
+    if (rect.width < 1 || rect.height < 1) continue
+    rects.push(rect)
+  }
+
+  if (rects.length === 0) {
+    currentColumn.value = ''
+    return
+  }
+
+  const leftRects = rects.filter((rect) => rect.right <= midX - 2)
+  const rightRects = rects.filter((rect) => rect.left >= midX + 2)
+
+  // A real double-column page needs text on both sides of the page center.
+  if (leftRects.length < 2 || rightRects.length < 2) {
+    currentColumn.value = ''
+    return
+  }
+
+  const visibleLeft = leftRects.filter(
+    (rect) => rect.bottom > stageRect.top && rect.top < stageRect.bottom
+  )
+  const visibleRight = rightRects.filter(
+    (rect) => rect.bottom > stageRect.top && rect.top < stageRect.bottom
+  )
+
+  if (visibleLeft.length === 0 && visibleRight.length === 0) {
+    currentColumn.value = ''
+    return
+  }
+
+  const anchorY = stageRect.top + Math.min(stageRect.height * 0.3, 240)
+  const tolerance = Math.max(8, Math.min(24, stageRect.height * 0.06))
+  const nearAnchor = (rect) =>
+    rect.top <= anchorY + tolerance && rect.bottom >= anchorY - tolerance
+
+  // Approximate reading order: left column first, then right column.
+  if (visibleLeft.some(nearAnchor)) {
+    currentColumn.value = '左栏'
+    return
+  }
+  if (visibleRight.some(nearAnchor)) {
+    currentColumn.value = '右栏'
+    return
+  }
+
+  // Fallback when the anchor sits in a line gap: use the last visible span.
+  const visible = [...visibleLeft, ...visibleRight].sort(
+    (a, b) => (a.bottom - b.bottom) || (a.left - b.left)
+  )
+  const last = visible[visible.length - 1]
+  currentColumn.value =
+    last && last.left + last.width / 2 < midX ? '左栏' : '右栏'
 }
 
 function handleScroll() {
@@ -402,6 +497,7 @@ async function renderVisiblePages() {
       await renderPage(pageNumber, epoch)
     }
     await ensureTextLayer(pageNumber, epoch)
+    if (pageNumber === currentPage.value) updateColumn()
   }
 }
 
@@ -1006,6 +1102,7 @@ onBeforeUnmount(() => {
               @keydown.enter.prevent="commitPageInput"
             />
             <span class="page-total">/ {{ pageCount }}</span>
+            <span v-if="currentColumn" class="column-badge">{{ currentColumn }}</span>
 
             <button
               class="tool"
@@ -1474,6 +1571,20 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+/* #61：当前栏徽标 */
+.column-badge {
+  padding: 2px 7px;
+  border: 1px solid rgb(178 58 42 / 30%);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
 .zoom-group {
   display: flex;
   align-items: center;
@@ -1706,6 +1817,7 @@ onBeforeUnmount(() => {
   border: 2px solid var(--accent);
   border-radius: 2px;
   background: rgb(178 58 42 / 14%);
+  opacity: 1;
   animation: citation-highlight-fade 2.8s ease-out forwards;
 }
 
@@ -1715,17 +1827,21 @@ onBeforeUnmount(() => {
 }
 
 @keyframes citation-highlight-fade {
-  0% {
-    opacity: 0;
-  }
-  8% {
-    opacity: 1;
-  }
-  78% {
+  0%,
+  80% {
     opacity: 1;
   }
   100% {
     opacity: 0;
+  }
+}
+
+/* BUG-037：开启「减少动态效果」时动画会被压成 0.01ms 并停在 100% 的 opacity:0，
+   高亮框会完全看不见；这里直接关掉动画并固定为可见，保留 2.8s 后的移除逻辑。 */
+@media (prefers-reduced-motion: reduce) {
+  .citation-highlight {
+    animation: none !important;
+    opacity: 1 !important;
   }
 }
 
