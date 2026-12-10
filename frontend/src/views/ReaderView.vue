@@ -1758,6 +1758,12 @@ onBeforeUnmount(() => {
   min-width: 100%;
 }
 
+/* BUG-039：放大后 page-list 比容器宽，父级 align-items:center 会把左边缘推到负坐标，
+   横向滚动条无法回到最左；放大时让 page-list 从内容左边缘开始排。 */
+.page-list.zoom-overflow {
+  align-self: flex-start;
+}
+
 .zoom-overflow .pdf-canvas {
   max-width: none;
 }
