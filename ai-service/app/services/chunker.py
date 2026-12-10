@@ -654,7 +654,35 @@ def _split_block_paragraphs(text):
         yield raw, paragraph, status
 
 
-def build_chunks(blocks):
+def _diagnostic_spans(pieces, sources):
+    """Map item text to source ranges and inserted paragraph separators."""
+    spans = []
+    pos = 0
+    for index, ((text, _bbox, _order), source) in enumerate(zip(pieces, sources)):
+        if index:
+            spans.append({"kind": "separator", "start": pos, "end": pos + 2})
+            pos += 2
+        spans.append({**source, "kind": "source", "start": pos, "end": pos + len(text)})
+        pos += len(text)
+    return spans
+
+
+def _clip_spans(spans, start, end, dest, overlap):
+    result = []
+    for span in spans:
+        left, right = max(start, span["start"]), min(end, span["end"])
+        if left >= right:
+            continue
+        item = {**span, "start": dest + left - start, "end": dest + right - start,
+                "overlap": overlap}
+        if span["kind"] == "source":
+            item["paragraph_start"] = span["paragraph_start"] + left - span["start"]
+            item["paragraph_end"] = item["paragraph_start"] + right - left
+        result.append(item)
+    return result
+
+
+def build_chunks(blocks, diagnostic=None):
     """把文字块列表切成 chunk 列表。
 
     参数:
@@ -705,9 +733,11 @@ def build_chunks(blocks):
 
         # 3. 把 block 拆成段落，每个段落继承所在块的 bbox 和 reading_order
         paragraphs = [
-            (para, _block_bbox(block), order)
+            (para, _block_bbox(block), order,
+             ((block.get("order") if isinstance(block.get("order"), int) else order) + 1)
+             if diagnostic is not None else None, index)
             for block, order in ordered_blocks
-            for _raw, para, status in _split_block_paragraphs(block["text"])
+            for index, (_raw, para, status) in enumerate(_split_block_paragraphs(block["text"]), 1)
             if status == "keep"
         ]
 
@@ -717,36 +747,51 @@ def build_chunks(blocks):
         page_items = []
         buffer_text = ""
         buffer_pieces = []
+        buffer_sources = []
 
-        for para, bbox, order in paragraphs:
+        for para, bbox, order, block_number, paragraph_number in paragraphs:
+            offset = 0
+
+            def source(piece, start):
+                return {"block": block_number, "paragraph": paragraph_number,
+                        "paragraph_start": start, "paragraph_end": start + len(piece),
+                        "bbox": bbox, "reading_order": order}
+
             # 单段超长：硬切
             while len(para) > TARGET_MAX:
                 if buffer_text != "":
-                    page_items.append((buffer_text, buffer_pieces))
+                    page_items.append((buffer_text, buffer_pieces, buffer_sources))
                     buffer_text = ""
                     buffer_pieces = []
+                    buffer_sources = []
                 piece = para[:TARGET_MAX]
-                page_items.append((piece, [(piece, bbox, order)]))
+                page_items.append((piece, [(piece, bbox, order)], [source(piece, offset)]))
+                offset += len(piece)
                 para = para[TARGET_MAX:]
 
             if buffer_text == "":
                 buffer_text = para
                 buffer_pieces = [(para, bbox, order)]
+                buffer_sources = [source(para, offset)]
             elif len(buffer_text) + 2 + len(para) <= TARGET_MAX:
                 buffer_text = buffer_text + "\n\n" + para
                 buffer_pieces.append((para, bbox, order))
+                buffer_sources.append(source(para, offset))
             else:
-                page_items.append((buffer_text, buffer_pieces))
+                page_items.append((buffer_text, buffer_pieces, buffer_sources))
                 buffer_text = para
                 buffer_pieces = [(para, bbox, order)]
+                buffer_sources = [source(para, offset)]
 
         if buffer_text != "":
-            page_items.append((buffer_text, buffer_pieces))
+            page_items.append((buffer_text, buffer_pieces, buffer_sources))
 
         # 4. 加重叠并编号
         previous_tail = ""
         previous_tail_pieces = []
-        for text, pieces in page_items:
+        previous_spans = []
+        previous_length = 0
+        for text, pieces, sources in page_items:
             if previous_tail == "":
                 content = text
                 content_pieces = list(pieces)
@@ -797,6 +842,19 @@ def build_chunks(blocks):
                 "bbox_mode": bbox_mode,
                 "reading_order": reading_order,
             })
+            if diagnostic is not None:
+                spans = _diagnostic_spans(pieces, sources)
+                trace = []
+                if previous_tail:
+                    trace.extend(_clip_spans(previous_spans, previous_length - len(previous_tail),
+                                             previous_length, 0, True))
+                    trace.append({"kind": "separator", "start": len(previous_tail),
+                                  "end": len(previous_tail) + 2, "overlap": False})
+                dest = len(previous_tail) + 2 if previous_tail else 0
+                trace.extend(_clip_spans(spans, 0, len(text), dest, False))
+                diagnostic.append({"chunk_index": chunk_index, "spans": trace,
+                                   "overlap_length": len(previous_tail)})
+                previous_spans, previous_length = spans, len(text)
             chunk_index = chunk_index + 1
 
             previous_tail = text[-OVERLAP:]
