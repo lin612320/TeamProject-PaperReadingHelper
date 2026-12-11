@@ -6,6 +6,10 @@ import com.papermind.backend.common.ErrorCode;
 import com.papermind.backend.service.KnowledgeBaseService;
 import com.papermind.backend.service.PaperImportService;
 import com.papermind.backend.service.ParseService;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpHeaders;
@@ -28,6 +32,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -145,6 +150,55 @@ public class PaperController {
             .contentType(MediaType.APPLICATION_PDF)
             .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + paperId + ".pdf\"")
             .body(bytes);
+    }
+
+    /**
+     * BUG-038：返回每页的旋转角与可视尺寸，供前端换算引用框。
+     * width/height 是旋转后的可视宽高，与切块侧 page.rect 口径一致。
+     */
+    @GetMapping("/{paperId}/pages")
+    public ApiResponse<Map<String, Object>> pages(@PathVariable Long paperId) {
+
+        String storedPath;
+        try {
+            storedPath = jdbcTemplate.queryForObject(
+                "SELECT file_path FROM papers WHERE id = ? AND user_id = ?",
+                String.class, paperId, UserContext.currentUserId());
+        } catch (EmptyResultDataAccessException e) {
+            throw new BizException(ErrorCode.PAPER_NOT_FOUND);
+        }
+
+        File pdf = resolveFile(storedPath);
+        if (!pdf.isFile()) {
+            throw new BizException(ErrorCode.PAPER_NOT_FOUND);
+        }
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        try (PDDocument doc = Loader.loadPDF(pdf)) {
+            for (int i = 0; i < doc.getNumberOfPages(); i++) {
+                PDPage page = doc.getPage(i);
+                int rotate = ((page.getRotation() % 360) + 360) % 360;
+                PDRectangle box = page.getCropBox();
+                float rawWidth = box.getWidth();
+                float rawHeight = box.getHeight();
+                boolean turned = rotate == 90 || rotate == 270;
+
+                Map<String, Object> one = new HashMap<>();
+                one.put("page", i + 1);
+                one.put("rotate", rotate);
+                one.put("width", turned ? rawHeight : rawWidth);
+                one.put("height", turned ? rawWidth : rawHeight);
+                one.put("rawWidth", rawWidth);
+                one.put("rawHeight", rawHeight);
+                items.add(one);
+            }
+        } catch (IOException e) {
+            throw new BizException(ErrorCode.STORAGE_ERROR);
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("items", items);
+        return ApiResponse.ok(data);
     }
 
     @DeleteMapping("/{paperId}")
