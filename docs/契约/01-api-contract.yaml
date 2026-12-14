@@ -1,9 +1,27 @@
 openapi: 3.0.3
 info:
   title: PaperMind API
-  version: 1.3.5-frozen
+  version: 1.4.0-frozen
   description: |
     PaperMind 论文阅读助手接口契约（**1.3.5 于 2026-12-01 冻结：补 total 语义、papers 字段按实现校正、检索超时改 30 秒**；1.3.4 于 2026-11-27 冻结：explain 后端上限降到 12 秒、前端 15 秒**；1.3.3 于 2026-11-27 冻结：超时文案 30s→25s；1.3.2 于 2026-11-24 冻结：新增 5001 DATABASE_ERROR；1.3.1 于 2026-11-20 冻结：修正 bboxMode 语义；1.3.0 于 2026-11-17 由 P1 拍板冻结；沿用 1.0.0 的做法——先冻结、在例会向全员通报，**不等回执**。1.0.0 于 2026-10-24、1.1.0 于 2026-11-08、1.2.0 于 2026-11-10 冻结，变更须经 P1 并升版本号）。
+
+    **1.4.0 于 2026-12-14 冻结（RC 版，`#166`）**——沿用 1.3.5 的做法：先冻结、站会通报，不等回执。
+    1.4.0 是 RC 唯一对外契约，冻结后只允许按 `x-conventions.freeze.change_policy` 升版本。
+
+    **1.4.0 包含**（合并 `04-RC契约草案-1.4.0.yaml` 由草案转正式，并补齐三条"实现早于契约"的漏写）：
+
+    1. **个性化知识库**：`/api/kb`、`/api/kb/{kbId}`、`/api/papers/{paperId}/siblings`、
+       `/api/papers?kbId=` 按库筛选；`papers.kb_id` 为空一律视为「未分类」
+    2. **多文献问答**：`POST /api/qa/ask` 新增可选 `paperIds`（1–5 篇）；
+       **不传时行为必须与 1.3.5 逐字一致**，作为回归项
+    3. **学习记录**：`/api/reading/heartbeat`、`/api/stats/calendar`、`/api/stats/day`、
+       `/api/weekly`、`/api/weekly/{id}`
+    4. **chunk 只读接口**：`GET /api/papers/{paperId}/chunks`（原 `#155` 定的 1.3.6 并入 1.4.0，
+       不单发 1.3.6）——只返元数据、不返 `content`；`blocks[]` 在此冻结，数据自 `#161`（R8）起填充
+    5. **补写 `GET /api/papers/{paperId}/pages`**：`e492b5d`（`#151`）已实现，契约此前漏写（BUG-038 的后端半边）
+    6. **Citation 增 `paperId` / `paperTitle` / `spans`**：多文献时来源必填；`spans` 为段级多框
+    7. **明确不做（移入 `x-conventions.not_in_rc`）**：`/api/stats/wordcloud`、
+       `/api/stats/wordcloud/{word}/sources`、`/api/notifications`（12-09 / 12-10 组长决定）
 
     **1.3.5 包含**（一次清掉三条积压，均为"契约落后于实现"，不改代码）：
 
@@ -42,6 +60,10 @@ tags:
     description: 单篇精读问答
   - name: search
     description: 关键词检索外部学术库（1.1.0 起实装）
+  - name: knowledge-base
+    description: 个性化知识库（1.4.0 新增，RC）
+  - name: stats
+    description: 学习记录：阅读心跳 / 学习日历 / 周报（1.4.0 新增，RC）
 
 paths:
   # ============================================================
@@ -187,9 +209,23 @@ paths:
         - name: size
           in: query
           schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: kbId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+          description: |
+            （1.4.0 新增）按知识库筛选，口径与分页一致：
+
+            - **不传**：返回该用户全部文献（1.3.5 行为，回归项）
+            - **传且是「未分类」库**：返回 `kb_id = 该库` **或 `kb_id IS NULL`** 的文献
+              （历史数据 `kb_id` 为空，按约定一律视为「未分类」，不是"另有一组"）
+            - **传自建库**：只返回 `kb_id = 该库` 的文献
+            - 传他人库 / 不存在的库：**2001 + HTTP 404**，响应不含他人任何字段
       responses:
         "200":
-          description: 列表
+          description: 列表；`total` 为当前筛选条件下的总数（与 `items` 同口径）
           content:
             application/json:
               schema:
@@ -248,8 +284,19 @@ paths:
   /api/qa/ask:
     post:
       tags: [qa]
-      summary: 针对单篇论文提问
-      description: Alpha 返回答案 + 引用片段 + 页码；bbox 字段预留，Beta 填充（P5/#19）
+      summary: 提问（1.4.0 起支持多文献）
+      description: |
+        **1.4.0 变更**：入参新增可选 `paperIds`（数组），用于「对两篇一起提问」。
+
+        - **不传 `paperIds`**：行为必须与 1.3.5 **逐字一致**（单篇问答），作为回归项，不接受"顺手改成一样"
+        - **传 1 篇**：等价于单篇
+        - **传多篇**：在**这些论文的合集**内检索，答案综合多篇；**每条 `citation` 必须带
+          `paperId` + `paperTitle`**（`x-conventions.qa_multi_paper.citation_source`）
+        - 检索配额：多篇时**每篇最多贡献 2 条片段**，防止某一篇霸占上下文
+        - `paperIds` 里任一篇不属于当前用户 / 不存在 → **2001 + 404**，不得只答能答的那几篇
+
+        实现状态：契约已冻结，后端 `QaController` 目前仍只接受 `paperId`（单篇），
+        `paperIds` 属 RC W1 的实现项；**在实现落地前前端不得先接**，否则会出现"能传但不生效"。
       operationId: askQuestion
       requestBody:
         required: true
@@ -383,6 +430,450 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiResponse"
 
+  # ============================================================
+  # 1.4.0 新增：个性化知识库（#153 / #157）
+  # 权限：全部需要令牌；越权口径沿用 authz —— 2001 + HTTP 404，不得回 403
+  # ============================================================
+  /api/kb:
+    get:
+      tags: [knowledge-base]
+      summary: 列出当前用户的知识库（含每库篇数）
+      description: |
+        `items` 里**必定包含一个且仅一个** `isDefault: true` 的「未分类」库，它不可删、不可改名。
+
+        **「未分类」是惰性创建的（1.4.0 拍板）**：注册接口不动；用户在首次调用本接口、
+        首次上传/导入、或首次带 `kbId` 查列表时自动建出。
+        这样迁移前注册的老用户也不会缺库，且不需要在注册链路里加事务。
+      operationId: listKnowledgeBases
+      x-status: implemented-1.4.0
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: 库列表（「未分类」在前，其余按 id 升序）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseKbList"
+        "401":
+          description: 未登录或令牌失效（6002）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+    post:
+      tags: [knowledge-base]
+      summary: 新建知识库
+      description: |
+        `name` 去首尾空白后判定：空或超过 32 字 → 1001「库名需 1-32 字」；
+        同一用户下重名 → 1001「已存在同名知识库」（数据库层面靠 `UNIQUE (user_id, name)`）。
+      operationId: createKnowledgeBase
+      x-status: implemented-1.4.0
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  description: 1–32 字（按去空白后的字符数）；同一用户下唯一
+                  example: 我的毕设文献
+      responses:
+        "200":
+          description: 新建成功，返回该库（paperCount 为 0）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseKb"
+        "400":
+          description: 1001 参数错误 / 重名
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  /api/kb/{kbId}:
+    patch:
+      tags: [knowledge-base]
+      summary: 知识库改名
+      description: |
+        改名后库内文献归属不变。三条判定顺序固定：
+
+        1. 库不存在或不属于当前用户 → **2001 + 404**（`message` 为「知识库不存在」）
+        2. 是「未分类」→ 1001「「未分类」不可改名」
+        3. 与本人其它库重名 → 1001「已存在同名知识库」
+      operationId: renameKnowledgeBase
+      x-status: implemented-1.4.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "200":
+          description: ok，`data` 为 null
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "400":
+          description: 1001 未分类不可改名 / 重名 / 名称非法
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: 2001 库不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+    delete:
+      tags: [knowledge-base]
+      summary: 删除知识库
+      description: |
+        **仅空库可删**。判定顺序固定：
+
+        1. 库不存在或不属于当前用户 → **2001 + 404**
+        2. 「未分类」→ 1001（不可删）
+        3. 库内还有文献 → 1001「库内还有 N 篇文献，请先移走」
+
+        **不做**「删库时自动把文献搬回未分类」——迁移动作由用户显式做，避免删库顺手改掉他人数据的归属。
+      operationId: deleteKnowledgeBase
+      x-status: implemented-1.4.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/KbId"
+      responses:
+        "200":
+          description: ok，`data` 为 null
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "400":
+          description: 1001 未分类不可删 / 库非空
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: 2001 库不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  /api/papers/{paperId}/siblings:
+    get:
+      tags: [knowledge-base]
+      summary: 取同库其它文献（问答栏 `@` 二级下拉的数据源）
+      description: |
+        返回与该论文同属一个知识库的其它文献，**不含它自己**。
+
+        - 该论文 `kb_id` 为空 → 视为「未分类」，返回该用户「未分类」组的其它文献
+        - 顺序按 `created_at DESC`（与文献列表一致），不分页：`@` 下拉在前端做一次过滤与限选
+        - `@` 交互口径见 `x-conventions.knowledge_base.at_scope`：**一次只能在一个库内选**，
+          不支持跨库混选；最多选 5 篇
+      operationId: listSiblings
+      x-status: planned-1.4.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+      responses:
+        "200":
+          description: 同库其它文献；`items[]` 字段与文献列表项一致（`Paper`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponsePaperList"
+        "404":
+          description: 2001 论文不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  # ============================================================
+  # 1.4.0 补写：每页旋转角与可视尺寸（BUG-038 后端半边）
+  # 实现两版：e492b5d（#151，字段名 rotate/width/height/rawWidth/rawHeight）
+  #           → b6ca9b8（#158，字段名改为 pageRotate/pageWidth/pageHeight 并去掉 raw*，本契约按后者）
+  # 契约此前漏写，前端无据可依 —— 本段是 P2 做 90°/270° 换算的唯一标准
+  # ============================================================
+  /api/papers/{paperId}/pages:
+    get:
+      tags: [paper]
+      summary: 每页旋转角与可视尺寸（供 PDF.js 换算引用框）
+      description: |
+        **只返回几何元数据，不返回页面内容**。字段口径（`b6ca9b8` / #158 起）：
+
+        - `pageRotate`：PDF 页面的 `/Rotate`，已归一到 **0 / 90 / 180 / 270**（负值补 360 取模）
+        - `pageWidth` / `pageHeight`：**用户看到的**当页宽高（`pageRotate` 为 90 或 270 时与原始宽高互换），单位 PDF point
+        - 扫描件缺 CropBox 时后端退回 MediaBox，不返回 500
+
+        **前端算引用框必须以 `pageWidth` / `pageHeight` 作归一化分母**——即 `x-offset / pageWidth`。
+        这是 `x-conventions.coordinate.rotated_page`（「分母用旋转后可视页宽高」）的实现依据；
+        BUG-038 的 90°/270° 跨栏就是分母用错原始宽高导致的。
+
+        ⚠️ `e492b5d` 版字段名为 `rotate` / `width` / `height` / `rawWidth` / `rawHeight`，
+        已被 `b6ca9b8` 取代（`raw*` 两个字段**不再返回**）。前端只按本版字段名写。
+      operationId: listPageGeometry
+      x-status: implemented-1.4.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+      responses:
+        "200":
+          description: 按物理页码升序的页几何数组
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponsePageGeometryList"
+        "404":
+          description: 2001 论文不存在、不属于当前用户，或磁盘上文件已丢失
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  # ============================================================
+  # 1.4.0 新增：chunk 只读接口（#155，原定 1.3.6 并入 1.4.0）
+  # 定位：R7（#160）从"几何近似"升级到 chunk 级判定的前提
+  # ============================================================
+  /api/papers/{paperId}/chunks:
+    get:
+      tags: [paper]
+      summary: 按页取 chunk 元数据（不含正文）
+      description: |
+        **只返元数据，`content` 一律不返**——正文属于 AI 服务与检索层，前端不需要，
+        返了既费带宽又扩大越权面。
+
+        用途（`#160` / R7）：前端取「视口内最后一个可见 chunk」作为当前阅读位置，
+        页码取该 chunk 的 `page`，进度取 `chunkIndex` 在本文阅读顺序中的序号 ÷ 总 chunk 数；
+        存/恢复阅读位置也用 `chunkIndex`，**不用 y 比例**（双栏下 y 分不清左右栏）。
+
+        `blocks[]` 字段在 1.4.0 冻结形状，**数据自 `#161`（R8）起填充**；
+        未填充时返回**空数组**（字段必须存在，不得省略成 null 或缺失）。
+      operationId: listPaperChunks
+      x-status: planned-1.4.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+        - name: page
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1 }
+          description: 物理页码（1 起）；不传 = 全部页
+        - name: size
+          in: query
+          required: false
+          schema: { type: integer, default: 200, minimum: 1, maximum: 500 }
+          description: 单次返回上限，按 `(page, chunkIndex)` 升序截断
+      responses:
+        "200":
+          description: chunk 元数据列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseChunkMetaList"
+        "404":
+          description: 2001 论文不存在或不属于当前用户（响应不含任何 chunk 字段）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  # ============================================================
+  # 1.4.0 新增：学习记录（心跳 / 日历 / 周报）
+  # ============================================================
+  /api/reading/heartbeat:
+    post:
+      tags: [stats]
+      summary: 阅读心跳（离开某一页时上报一次）
+      description: |
+        一条记录 = 一次「某论文某页的停留」。触发时机：**翻页 / 滚出该页 / 页面隐藏（visibilitychange）**。
+
+        服务端必须做的三件事（事实来源：`ReadingController` + `RecordService`）：
+
+        1. `durationMs > 300000`（5 分钟）按 **300000** 记——防挂机刷时长
+        2. `durationMs < 1000` **丢弃**，但**仍返回 200**（噪声，不能因为用户滑得快就报错）
+        3. 论文不属于当前用户 → **2001 + 404**（越权口径同全项目）
+
+        前端侧约定：失败**静默重试一次**，不弹错、不打断阅读。
+      operationId: reportReadingHeartbeat
+      x-status: implemented-1.4.0
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReadingHeartbeatRequest"
+      responses:
+        "200":
+          description: ok（`data` 为 null；被丢弃的噪声同样返回 200）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "400":
+          description: 1001 paperId 非正整数 / page < 1 / durationMs 为负
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: 2001 论文不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  /api/stats/calendar:
+    get:
+      tags: [stats]
+      summary: 学习日历（按日聚合阅读量，热力图数据源）
+      description: |
+        按自然日聚合 `reading_event`：`pages` = 当天 `(paper_id, page)` **去重**数，
+        `durationMs` = 当天停留毫秒之和（**已按 5 分钟封顶**）。
+
+        - 区间缺省 = 最近 365 天（`to` 默认今天，`from` 默认 `to - 364 天`）
+        - 跨度上限 **366 天**，超出 → 1001
+        - **无记录返回 200 + 空 `items`**，不得 500；前端按 `durationMs` 分 5 档着色
+      operationId: getReadingCalendar
+      x-status: planned-1.4.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date }
+          description: 起始日期（含），Asia/Shanghai
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date }
+          description: 结束日期（含），缺省为今天
+      responses:
+        "200":
+          description: 有记录的那些天（无记录的天不返回，前端自行补空格子）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseCalendarList"
+        "400":
+          description: 1001 日期格式错误 / from 晚于 to / 跨度超 366 天
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  /api/stats/day:
+    get:
+      tags: [stats]
+      summary: 某天读了什么（日历下钻）
+      description: |
+        返回该日读过（有 `reading_event` 的）每篇论文的页数与时长，按 `durationMs` 降序。
+        无记录返回 200 + 空 `items`。
+      operationId: getReadingDay
+      x-status: planned-1.4.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: 当日明细
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseDayDetail"
+        "400":
+          description: 1001 缺 date 或格式错误
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  /api/weekly:
+    get:
+      tags: [stats]
+      summary: 周报列表（按期倒序）
+      description: |
+        「一周」= 自然周（周一 00:00 至周日 23:59:59，Asia/Shanghai）。
+
+        **生成时机（1.4.0 拍板，两条并存）**：
+
+        1. **定时**：每周日 22:00 生成上一周的周报
+        2. **惰性补生成**：读取本接口时，若「上一周」还没有报告，则当场幂等补生成一次
+
+        为什么要有第 2 条：答辩/演示不可能等到周日 22:00；只有定时任务时，用户在周一到周五
+        永远看不到"上一周"报告，`#159`（R5）的验收根本过不了。幂等靠
+        `UNIQUE (user_id, week_start)` 兜底，补生成不会产生第二份。
+
+        **零记录的一周同样生成**（`empty: true`，正文固定「本周没有学习记录」），不跳过。
+      operationId: listWeekReports
+      x-status: planned-1.4.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, default: 12, minimum: 1, maximum: 52 }
+      responses:
+        "200":
+          description: 周报摘要列表（倒序）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseWeekReportList"
+        "400":
+          description: 1001 limit 越界
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  /api/weekly/{id}:
+    get:
+      tags: [stats]
+      summary: 周报详情
+      description: |
+        越权与不存在同码：他人周报 id 与不存在的 id 一律 **2001 + 404**，响应不含他人统计数字。
+      operationId: getWeekReport
+      x-status: planned-1.4.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "200":
+          description: 周报详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseWeekReport"
+        "404":
+          description: 2001 周报不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -398,6 +889,15 @@ components:
       name: paperId
       in: path
       required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    KbId:
+      name: kbId
+      in: path
+      required: true
+      description: （1.4.0 新增）知识库 id；越权与不存在一律 2001 + 404
       schema:
         type: integer
         format: int64
@@ -596,12 +1096,50 @@ components:
             Beta B03 在有栏信息后能给双栏输出栏内段落框，旧定义与验收标准自相矛盾（BUG-023）。
             1.3.1 起只按两条判据取值：① 是否不跨栏 ② 是否只覆盖目标段落而非整段并集。
           example: precise
+        # ---- 1.4.0 新增：多文献来源 + 段级多框 ----
+        paperId:
+          type: integer
+          format: int64
+          nullable: true
+          description: |
+            （1.4.0 新增）引用来源论文。**为空 = 当前正在读的那一篇**（单篇问答的老行为，向后兼容）。
+            多文献问答（`paperIds`）时**必填**，否则前端无法把引用跳回正确的那篇。
+        paperTitle:
+          type: string
+          nullable: true
+          description: （1.4.0 新增）引用来源论文标题；多文献问答时必填，前端标签上要显示它
+        spans:
+          type: array
+          nullable: true
+          description: |
+            （1.4.0 新增）段级框列表，来自 block 级切片（`#161` / R8）。
+
+            - **为空或缺失**：前端退回用 `bboxX0/Y0/X1/Y1` 画**一个并集框**（1.3.5 行为）
+            - **有值**：一段一个框；一个 chunk 若跨栏，就是 2 个框；若跨页，每页一个框（各自带 `page`）
+            - 每个 span 的坐标系与 `bboxX0..Y1` 完全一致（归一化 0~1，相对该 `page` 的**旋转后可视宽高**）
+          items:
+            $ref: "#/components/schemas/CitationSpan"
 
     AskRequest:
       type: object
       required: [paperId, question]
+      description: |
+        **1.4.0**：`paperId` 与 `paperIds` 二选一（至少给一个）。
+
+        - 只给 `paperId`：1.3.5 行为
+        - 只给 `paperIds`：多文献；长度 1–5
+        - 两个都给：以 `paperIds` 为准，`paperId` 忽略（不因两个都传而报错，避免前端改造成本）
       properties:
         paperId: { type: integer, format: int64, example: 1 }
+        paperIds:
+          type: array
+          nullable: true
+          minItems: 1
+          maxItems: 5
+          items: { type: integer, format: int64 }
+          description: |
+            （1.4.0 新增）多文献问答：1–5 篇，须全部属于当前用户；检索配额见
+            `x-conventions.qa_multi_paper.quota`。
         question:
           type: string
           minLength: 1
@@ -717,6 +1255,291 @@ components:
           type: string
           nullable: true
 
+    # ---------------- 1.4.0 新增：知识库 / chunk / 学习记录 相关模型 ----------------
+    KnowledgeBase:
+      type: object
+      required: [id, name, isDefault, paperCount]
+      properties:
+        id: { type: integer, format: int64, example: 3 }
+        name: { type: string, example: 我的毕设文献 }
+        isDefault:
+          type: boolean
+          description: true = 「未分类」，不可删、不可改名；每个用户有且仅有一个
+        paperCount:
+          type: integer
+          description: |
+            该库文献数。**统计「未分类」时必须把 `kb_id IS NULL` 一起算进去**
+            （历史数据按约定归「未分类」，不是另一组）。
+
+    ApiResponseKb:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              $ref: "#/components/schemas/KnowledgeBase"
+
+    ApiResponseKbList:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/KnowledgeBase"
+
+    CitationSpan:
+      type: object
+      description: （1.4.0 新增）`Citation.spans[]` 的一项：一个段级框
+      required: [page, bboxX0, bboxY0, bboxX1, bboxY1]
+      properties:
+        page: { type: integer, description: 该框所在页（1 起）；跨页 chunk 的每一页各一个 span }
+        bboxX0: { type: number }
+        bboxY0: { type: number }
+        bboxX1: { type: number }
+        bboxY1: { type: number }
+        bboxMode:
+          type: string
+          nullable: true
+          enum: [precise, block]
+          description: 口径同 Citation.bboxMode（按精度，与单双栏无关）
+
+    ChunkBlock:
+      type: object
+      description: |
+        （1.4.0 冻结形状，数据自 `#161`/R8 填充）chunk 内的一个版面块。
+        `blocks[]` 用于前端按段画框；未填充时 `/chunks` 返回空数组。
+      required: [blockIndex, page]
+      properties:
+        blockIndex: { type: integer, description: chunk 内块序号，从 0 起，与上传解析顺序一致 }
+        page: { type: integer, description: 所在物理页（1 起） }
+        readingOrder:
+          type: integer
+          nullable: true
+          description: 页内阅读顺序（与 `chunks.reading_order` 同口径：band → column → y → x）
+        bboxX0: { type: number, nullable: true }
+        bboxY0: { type: number, nullable: true }
+        bboxX1: { type: number, nullable: true }
+        bboxY1: { type: number, nullable: true }
+        bboxMode:
+          type: string
+          nullable: true
+          enum: [precise, block]
+
+    ChunkMeta:
+      type: object
+      description: |
+        （1.4.0 新增）`/api/papers/{paperId}/chunks` 的列表项。**不含 `content`**。
+      required: [chunkIndex, page]
+      properties:
+        chunkIndex:
+          type: integer
+          description: 在本文中的顺序，从 0 起（`chunks.chunk_index`）；R7 用它存/恢复阅读位置
+        page: { type: integer, description: 所在物理页（1 起） }
+        readingOrder:
+          type: integer
+          nullable: true
+          description: 页内阅读顺序，可空；**前端不得依赖它做唯一定位**，仅用于排序与排查
+        bboxX0: { type: number, nullable: true }
+        bboxY0: { type: number, nullable: true }
+        bboxX1: { type: number, nullable: true }
+        bboxY1: { type: number, nullable: true }
+        bboxMode:
+          type: string
+          nullable: true
+          enum: [precise, block]
+          description: 口径同 Citation.bboxMode
+        blocks:
+          type: array
+          description: |
+            （1.4.0 冻结、`#161`/R8 起填充）段级块数组。
+            **必须存在**；未填充时为空数组 `[]`，不得返回 null 或省略。
+          items:
+            $ref: "#/components/schemas/ChunkBlock"
+
+    ApiResponseChunkMetaList:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                total:
+                  type: integer
+                  description: 该论文（或该页）的 chunk 总数；本次返回可能因 `size` 被截断
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/ChunkMeta"
+
+    PageGeometry:
+      type: object
+      description: （1.4.0 新增）单页几何：前端换算引用框的唯一依据（字段名按 b6ca9b8 / #158）
+      required: [page, pageRotate, pageWidth, pageHeight]
+      properties:
+        page: { type: integer, description: 物理页码（1 起） }
+        pageRotate:
+          type: integer
+          enum: [0, 90, 180, 270]
+          description: 已归一的页面旋转角；`% 180 != 0` 表示该页横倒
+        pageWidth:
+          type: number
+          description: "旋转后可视页宽（PDF point）；pageRotate=90/270 时等于原始高。**归一化分母用它**"
+        pageHeight:
+          type: number
+          description: "旋转后可视页高（PDF point）。**归一化分母用它**"
+
+    ApiResponsePageGeometryList:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/PageGeometry"
+
+    ReadingHeartbeatRequest:
+      type: object
+      required: [paperId, page, durationMs]
+      properties:
+        paperId: { type: integer, format: int64, minimum: 1 }
+        page: { type: integer, minimum: 1, description: 物理页码，1 起 }
+        durationMs:
+          type: integer
+          minimum: 0
+          description: 本页停留毫秒；<1000 服务端丢弃，>300000 服务端按 300000 记
+
+    CalendarDay:
+      type: object
+      required: [date, pages, durationMs]
+      properties:
+        date: { type: string, format: date, example: "2026-12-14" }
+        pages:
+          type: integer
+          description: 当天 `(paper_id, page)` 去重数（不是"翻了几次"）
+        durationMs:
+          type: integer
+          description: 当天停留毫秒之和，每条已按 5 分钟封顶
+
+    ApiResponseCalendarList:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/CalendarDay"
+
+    DayPaper:
+      type: object
+      required: [paperId, title, pages, durationMs]
+      properties:
+        paperId: { type: integer, format: int64 }
+        title: { type: string }
+        pages: { type: integer }
+        durationMs: { type: integer }
+
+    ApiResponseDayDetail:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                date: { type: string, format: date }
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/DayPaper"
+
+    WeekReportStats:
+      type: object
+      properties:
+        papers:
+          type: integer
+          description: 当周读过且**累计停留 ≥60 秒**的论文去重数（低于 60 秒的不算"读过"）
+        pages: { type: integer, description: 当周 `(paper_id, page)` 去重数 }
+        durationMs: { type: integer, description: 当周停留毫秒之和（已封顶） }
+        qaCount: { type: integer, description: 当周问答次数 }
+        explainCount: { type: integer, description: 当周划词次数 }
+        keywords:
+          type: array
+          items: { type: string }
+          description: |
+            Top 10 关键词。来源**只取 `qa_record.question` 分词**（去停用词、去单字）。
+            `#166` 冻结时明确：词云接口本身不做，周报里的关键词不受影响。
+
+    WeekReportSummaryItem:
+      type: object
+      required: [id, weekStart, empty]
+      properties:
+        id: { type: integer, format: int64 }
+        weekStart: { type: string, format: date, description: 该周周一 }
+        createdAt: { type: string, format: date-time }
+        empty:
+          type: boolean
+          description: 零记录周同样生成，此时为 true
+        summary:
+          type: string
+          description: 一句话摘要（供列表页直接展示，不必再取详情）
+
+    ApiResponseWeekReportList:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/WeekReportSummaryItem"
+
+    WeekReport:
+      type: object
+      required: [id, weekStart, stats, empty]
+      properties:
+        id: { type: integer, format: int64 }
+        weekStart: { type: string, format: date, description: 该周周一 }
+        createdAt: { type: string, format: date-time }
+        stats:
+          $ref: "#/components/schemas/WeekReportStats"
+        compare:
+          type: object
+          description: 与上一周同指标比较，值为**百分比变化**（可为负）；上周无数据时整段为空
+          properties:
+            papers: { type: number }
+            pages: { type: number }
+            durationMs: { type: number }
+        empty:
+          type: boolean
+          description: 当周零记录；此时正文固定为「本周没有学习记录」
+        summary:
+          type: string
+
+    ApiResponseWeekReport:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              $ref: "#/components/schemas/WeekReport"
+
     # ---------------- 1.3.0 新增：auth 相关模型（#51） ----------------
     AuthRegisterRequest:
       type: object
@@ -796,6 +1619,7 @@ x-conventions:
     frozen_at: 2026-10-24
     frozen_at_1_3_0: 2026-11-17
     frozen_at_1_3_1: 2026-11-20
+    frozen_at_1_4_0: 2026-12-14
     review_gate: 2026-10-24 由 P1 林子航裁定提前冻结（未经集体评审，D1 站会向全员通报）
     review_gate_1_3_0: |
       2026-11-17 由 P1 拍板冻结，沿用 1.0.0 的先例：**先冻结、11-19 例会向全员通报，不等回执**。
@@ -924,6 +1748,42 @@ x-conventions:
 
           以上三条都是**文档改到与实现一致**，实现侧无需改动（代码早已按此行为运行）。
 
+      - version: 1.4.0-frozen
+        date: 2026-12-14
+        status: frozen（P1 拍板，RC W1 起点；12-13 收官会已定「先改契约再开开发」）
+        issue: "#166（R14）"
+        note: |
+          **RC 唯一对外契约。**合并 `04-RC契约草案-1.4.0.yaml` 由草案转正式，
+          并把 12-13 会上定的两件口子一并收进本版。每条能追到提交或 issue：
+
+          1. **个性化知识库**（`#113` 建表 / `#153` R1 / `#157` R2）
+             · `/api/kb` 列表与新建、`/api/kb/{kbId}` 改名与删除、`/api/papers/{paperId}/siblings`
+             · `/api/papers?kbId=` 按库筛选；`papers.kb_id` 为空一律视为「未分类」（历史数据不回填）
+             · 「未分类」**惰性创建**（首次访问时建），不塞进注册链路
+          2. **多文献问答**（`#153` 的 `siblings` 支撑交互，实现排 RC W1）
+             · `AskRequest.paperIds`（1–5 篇）；不传时与 1.3.5 逐字一致，列为回归项
+             · `Citation` 增 `paperId` / `paperTitle`：多文献时必填
+          3. **学习记录**（`#112` 心跳 / `#154` R4）
+             · `/api/reading/heartbeat`（<1000ms 丢弃但仍 200；>300000ms 截断）
+             · `/api/stats/calendar`、`/api/stats/day`、`/api/weekly`、`/api/weekly/{id}`
+             · 日历参数由草案的 `days` **改为 `from`/`to`**（对齐 `#154` 的验收口径）；
+               周报「定时生成 + 读取时幂等补生成」两条并存，理由见该接口描述
+          4. **chunk 只读接口**（`#155` R6）
+             · `GET /api/papers/{paperId}/chunks`：只返元数据、**不返 `content`**
+             · **原定 1.3.6 并入 1.4.0**，不再单发 1.3.6；`blocks[]` 字段在此冻结，
+               数据自 `#161`（R8）起填充，未填充时返回空数组
+          5. **补写 `GET /api/papers/{paperId}/pages`**（`e492b5d` / `#151` / BUG-038 后端半边）
+             · 返回 `pageRotate` / `pageWidth` / `pageHeight`（`b6ca9b8` / #158 起的字段名；
+               `e492b5d` 版的 `rotate`/`width`/`height`/`rawWidth`/`rawHeight` 已作废，`raw*` 不再返回）
+             · 写明「前端归一化分母必须用旋转后 `pageWidth`/`pageHeight`」，与 `coordinate.rotated_page` 对齐
+          6. **`Citation` 增 `spans`**：段级多框（跨栏一段一框、跨页每页一框）；
+             为空时前端退回单框，1.3.5 行为不变
+          7. **明确不做，移入 `not_in_rc`**：`/api/stats/wordcloud`、
+             `/api/stats/wordcloud/{word}/sources`、`/api/notifications`
+
+          **本版不改**：三个 auth 接口、`/api/papers` 上传/详情/文件、`/api/explain`、
+          `/api/search`、`/api/papers/import`、错误码表既有条目（仅补 2001 的两种文案说明）。
+
   # ↓↓↓ 1.3.0 新增：三条全队约定（#51 #52 #53） ↓↓↓
   auth:
     header: "Authorization: Bearer <token>"
@@ -981,6 +1841,73 @@ x-conventions:
     related_case: F7-04（Alpha 判「不适用」，Beta 补规则后应改判「通过」）
     pending: 契约先有条款，代码随后（#67）
 
+  # ↓↓↓ 1.4.0 新增：RC 五组约定（#153 #154 #155 #157 #160 #161 #166） ↓↓↓
+  knowledge_base:
+    default_kb: 每个用户有且仅有一个 is_default=true 的「未分类」，不可删、不可改名
+    lazy_create: 「未分类」在首次访问 /api/kb、首次上传/导入、首次带 kbId 查列表时创建，**不放进注册链路**
+    name_unique: 同一 user_id 下库名唯一（UNIQUE (user_id, name)）；重名 1001「已存在同名知识库」
+    name_rule: 去首尾空白后 1–32 字；空或超长 1001「库名需 1-32 字」
+    delete_rule: 仅空库可删；非空 1001「库内还有 N 篇文献，请先移走」；「未分类」不可删
+    papers_kb: papers.kb_id 可空；为空一律视为「未分类」，历史数据不回填；查「未分类」必须连 kb_id IS NULL 一起算
+    at_scope: 以 @ 触发，一次只能在一个库内选文章，不支持跨库混选；最多 5 篇
+    config_source: 事实来源 KnowledgeBaseService（#113 骨架已实现，R1/R2 在其上补 siblings 与界面）
+
+  qa_multi_paper:
+    param: paperIds（可选，1–5 篇）
+    compat: 不传 paperIds 时行为必须与 1.3.5 完全一致，作为回归项
+    quota: 多篇时每篇最多贡献 2 条片段
+    citation_source: 多文献问答时 Citation.paperId / paperTitle 必填；单篇时可为空（空 = 当前正在读的那一篇）
+    authz: paperIds 里任一篇不属于当前用户 → 2001 + 404，**不得只答能答的那几篇**
+    impl_status: 契约已冻结，后端实现排 RC W1；实现落地前前端不得先接（会出现"能传但不生效"）
+    owner_gap: 12-13 挂单时未给「多文献问答后端」单独开单 —— 12-14 冻结当天发现，需在 RC W1 补挂（由 P4 实现，P1 挂单）
+
+  reading_heartbeat:
+    trigger: 翻页 / 滚出该页 / 页面隐藏或关闭（visibilitychange）
+    cap: durationMs > 300000 按 300000 记（RecordService.MAX_DURATION_MS）
+    ignore: durationMs < 1000 丢弃，但**仍返回 200**（RecordService.MIN_DURATION_MS）
+    unit: 一条记录 = 一次「某论文某页的停留」
+    failure: 前端失败静默重试一次，不弹错、不打断阅读
+
+  stats:
+    calendar_pages: 当天 (paper_id, page) 去重数（不是"翻页次数"）
+    calendar_duration: 当天 durationMs 之和（每条已按 5 分钟封顶）
+    calendar_window: from/to 缺省最近 365 天；跨度上限 366 天，超出 1001
+    empty_response: 无记录一律 200 + 空 items，不得 500
+    week_definition: 自然周（周一 00:00:00 至周日 23:59:59，Asia/Shanghai）
+    weekly_schedule: 每周日 22:00 生成上一周
+    weekly_lazy: 读取 /api/weekly 时若「上一周」缺报告则幂等补生成一次（演示与 #159 验收必需）
+    weekly_idempotent: 同一 user_id + week_start 只生成一份（UNIQUE 兜底）
+    weekly_empty: 零记录周同样生成，empty=true，正文固定「本周没有学习记录」
+    weekly_papers_rule: stats.papers 只统计当周累计停留 ≥60 秒的论文
+    keywords_source: 周报 Top 10 关键词取自 qa_record.question 分词（去停用词、去单字）；词云接口本身不做
+
+  chunk_read:
+    content_policy: 只返元数据，**不返 content**（正文归 AI 服务与检索层）
+    field_names: 接口 chunkIndex / page / readingOrder / bboxX0..Y1 / bboxMode / blocks（camelCase）；库 chunk_index / page / reading_order / bbox_x0..y1 / bbox_mode，块级落 chunk_block（snake_case）
+    authz: 他人论文 2001 + 404，响应不含任何 chunk 字段
+    blocks: 1.4.0 冻结形状、#161（R8）起填充；未填充返回空数组（不得 null、不得省略字段）
+    reading_position: R7 用 chunkIndex 存/恢复阅读位置，不用 y 比例（双栏下 y 分不清左右栏）
+
+  pages_geometry:
+    fields: page / pageRotate（0,90,180,270）/ pageWidth / pageHeight（旋转后；归一化分母用这两个）
+    naming_source: 字段名以 b6ca9b8（#158）为准；e492b5d 的 rotate/width/height/rawWidth/rawHeight 已作废
+    cropbox_fallback: CropBox 缺失（扫描件常见）时后端退回 MediaBox，不报 500
+    denominator_rule: 前端换算引用框时，归一化分母**必须是旋转后的 pageWidth / pageHeight**
+    why: BUG-038 的 90°/270° 跨栏正是分母用了原始宽高
+    impl_status: 后端已实现（e492b5d 起，b6ca9b8 / #158 改字段名）；前端消费归 #158（R9，12-16）
+
+  not_in_rc:
+    - 词云：GET /api/stats/wordcloud 与 GET /api/stats/wordcloud/{word}/sources（12-09 组长决定；纯展示，答辩不构成差异）
+    - 站内通知：GET /api/notifications（周报生成后不写通知，页面直接读 /api/weekly）
+    - 跨库 @ 混选
+    - 段级检索（检索单位仍为 chunk，不做句级）
+    - 周报邮件 / 微信投递
+    - 自定义统计周期（只做自然周）
+    - 知识库共享 / 协作
+    - 跨用户对比排行
+    - 删库时自动把文献迁回「未分类」（要求用户先移走，不让删库顺手改归属）
+  # ↑↑↑ 1.4.0 新增结束 ↑↑↑
+
   # ↑↑↑ 1.3.0 新增结束 ↑↑↑
 
   pagination:
@@ -999,7 +1926,7 @@ x-conventions:
     behavior_1_3_1: "按精度取值：框不跨栏且只覆盖目标段落 → precise；框跨栏或只能给整段并集 → block；无坐标 → null。单栏/双栏都可能是 precise，双栏也不再默认 block"
     why_1_3_1: "B03 引入栏信息后可输出栏内段落框；旧定义以版面类型判据，导致 B01（双栏必须 block）与 B03（双栏 ≥7 precise）互相矛盾（BUG-023）"
     bbox_mode_field: "接口字段 bboxMode（camelCase）；数据库列建议 bbox_mode（可空，取值 precise/block）；AI 服务内部为 bbox_mode"
-    bbox_mode_db_status: "⚠️ 2026-11-08 核对：docs/契约/03-数据库表结构.sql 只有 bbox_x0/y0/x1/y1，尚无 bbox_mode 列，需 P6 补迁移"
+    bbox_mode_db_status: "✅ 2026-12-14 核对（1.4.0 冻结）：docs/契约/03-数据库表结构.sql 已有 bbox_mode 与 reading_order 两列，且 03 的列注释已按 1.3.1 语义改正（原先写「precise=单栏、block=双栏」，与 1.3.1 相矛盾）"
     bbox_mode_ddl: "ALTER TABLE chunks ADD COLUMN bbox_mode TEXT CHECK (bbox_mode IN ('precise','block'));"
     # ↓ 1.0.1 新增：来自 P2 #7 预研结论，详见 docs/契约/bbox坐标约定.md
     page_meaning: 使用物理页码（封面、目录计入页数），不使用 PDF 内置页码标签 label
@@ -1044,6 +1971,11 @@ x-conventions:
       - { code: 1003,  http: 400, name: FILE_TOO_LARGE,    message: "文件超过 50MB" }
       - { code: 1004,  http: 400, name: PAGE_OUT_OF_RANGE, message: "页码从 1 开始，超出文档页数" }
       - { code: 2001,  http: 404, name: PAPER_NOT_FOUND,   message: "文献不存在" }
+      # ↓ 1.4.0 说明（不新增错误码）：知识库越权/不存在同样用 2001 + 404，只是 message 不同。
+      #   实现见 ErrorCode.KB_NOT_FOUND(2001, 404, "知识库不存在")。
+      #   理由：与 authz 一致 —— 越权和不存在在响应上完全一致，不给攻击者枚举 id 的机会；
+      #   为「知识库」单开一个 2004 只会让前端多一条几乎不会单独处理的映射。
+      #   ⚠️ 前端判 2001 时**不要**按 message 文案分支，按 HTTP 状态 + code 即可。
       - { code: 2002,  http: 409, name: PAPER_NOT_READY,   message: "文献尚未解析完成，暂时无法提问" }
       - { code: 2003,  http: 422, name: EMPTY_QUESTION,    message: "问题不能为空" }
       - { code: 3001,  http: 502, name: AI_SERVICE_ERROR,  message: "AI 服务调用失败" }
@@ -1076,3 +2008,9 @@ x-conventions:
     parse_and_retrieval: P5 吴啸天
     pdf_render_and_jump: P2 杨靖
     pages_and_sidebar: P3 杨绎平
+    # ↓ 1.4.0（RC）新增
+    knowledge_base_api: P4 刘万礼（#153）／ 界面 P3 杨绎平（#157）
+    stats_and_weekly_api: P4 刘万礼（#154）／ 日历与周报页 P2 杨靖（#159）
+    chunk_read_api: P4 刘万礼（#155）／ 消费方 P2 杨靖（#160）
+    block_and_spans: P5 吴啸天（#161）
+    contract_and_release: P1 林子航（#166 #167 #168 #169）

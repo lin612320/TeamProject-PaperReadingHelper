@@ -74,7 +74,7 @@
   - [ ] 同一周调 `/weekly` 两次只产生一条
   - [ ] 无数据用户三个接口均 200 + 空结构
 
-### R6 · [后端] 只读 chunk 接口（契约升 1.3.6）
+### R6 · [后端] 只读 chunk 接口（契约已随 1.4.0 冻结，原「升 1.3.6」取消）
 
 - **指派**：Linyuue ｜ **截止**：12-30 ｜ **依赖**：`chunks.reading_order`（启动脚本自检已自动补列）
 - **交付物**：把库里已有的 chunk 结构交给前端——R7 从几何近似升级到 chunk 级判定的前提
@@ -82,7 +82,7 @@
   - `GET /api/papers/{paperId}/chunks?page=&size=`：返回 `chunkIndex / page / readingOrder / bbox{x0,y0,x1,y1} / bboxMode`
   - **只返元数据，不返 `content`**
   - 带 `papers.user_id` 越权过滤，他人论文 `2001 + 404`
-  - 契约升 **1.3.6** 并写 changelog
+  - 契约随 **1.4.0 冻结**一并发布（原定「升 1.3.6」已取消：`/chunks` 直接并入 1.4.0，见 `01-api-contract.yaml` `x-conventions.freeze.changelog`），故本条不再等契约，可直接开工
 - **不做**：block/spans 级（见 R8）；chunk 编辑
 - **验收**
   - [ ] `paperId=59` 第 3 页：左栏 0.082–0.468、右栏 0.505–0.891、跨栏块 `block`
