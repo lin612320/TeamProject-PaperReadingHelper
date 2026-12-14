@@ -153,8 +153,12 @@ public class PaperController {
     }
 
     /**
-     * BUG-038：返回每页的旋转角与可视尺寸，供前端换算引用框。
-     * width/height 是旋转后的可视宽高，与切块侧 page.rect 口径一致。
+     * 返回每页的旋转角与「旋转后可视宽高」（BUG-038）。
+     *
+     * 口径与契约 x-conventions.coordinate.rotated_page 一致：
+     * 分母必须是用户实际看到的当页宽高，90°/270° 时与 CropBox 的宽高互换。
+     * 前端拿到 pageRotate 后：pageRotate % 180 != 0 表示该页横倒，
+     * 用 pageWidth/pageHeight 乘以 0~1 的百分比即可落在正确像素位置。
      */
     @GetMapping("/{paperId}/pages")
     public ApiResponse<Map<String, Object>> pages(@PathVariable Long paperId) {
@@ -177,19 +181,22 @@ public class PaperController {
         try (PDDocument doc = Loader.loadPDF(pdf)) {
             for (int i = 0; i < doc.getNumberOfPages(); i++) {
                 PDPage page = doc.getPage(i);
-                int rotate = ((page.getRotation() % 360) + 360) % 360;
+                int pageRotate = ((page.getRotation() % 360) + 360) % 360;
+
+                // 扫描件常缺 CropBox，缺省时退回 MediaBox，避免 NPE
                 PDRectangle box = page.getCropBox();
+                if (box == null) {
+                    box = page.getMediaBox();
+                }
                 float rawWidth = box.getWidth();
                 float rawHeight = box.getHeight();
-                boolean turned = rotate == 90 || rotate == 270;
+                boolean turned = pageRotate == 90 || pageRotate == 270;
 
                 Map<String, Object> one = new HashMap<>();
                 one.put("page", i + 1);
-                one.put("rotate", rotate);
-                one.put("width", turned ? rawHeight : rawWidth);
-                one.put("height", turned ? rawWidth : rawHeight);
-                one.put("rawWidth", rawWidth);
-                one.put("rawHeight", rawHeight);
+                one.put("pageRotate", pageRotate);
+                one.put("pageWidth", turned ? rawHeight : rawWidth);
+                one.put("pageHeight", turned ? rawWidth : rawHeight);
                 items.add(one);
             }
         } catch (IOException e) {
