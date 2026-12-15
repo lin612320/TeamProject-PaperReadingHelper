@@ -122,3 +122,61 @@ def test_unbreakable_traced_split_has_contiguous_source_offsets():
 def test_diagnostic_rejects_units_without_paragraph_identity():
     with pytest.raises(ValueError, match='paragraph-numbered'):
         experiment.partition(experiment.make_units([('Sentence.', 1)]), 'A', diagnostic=[])
+
+
+def test_improved_sentences_preserve_academic_abbreviation_and_chinese():
+    text = 'Yang et al. 2022 studied this. Next sentence.第一句。第二句！'
+    units = experiment.make_units([(text, 1, 1)], improved_sentences=True)
+    assert ''.join(u['text'] for u in units) == text
+    assert units[0]['text'] == 'Yang et al. 2022 studied this. '
+    assert units[-2]['text'].endswith('第一句。')
+    assert units[-1]['text'] == '第二句！'
+
+
+def test_word_tail_reuses_exact_core_suffix_and_traces():
+    paragraphs = [(' '.join(['academic'] * 120) + '. Next sentence.', 1, 1)]
+    units = experiment.make_units(paragraphs, improved_sentences=True)
+    trace = []
+    original = experiment.partition(units, 'A')
+    chunks = experiment.partition(units, 'A', diagnostic=trace, overlap_strategy='word_tail')
+    assert [c['core'] for c in chunks] == [c['core'] for c in original]
+    for index, (chunk, record) in enumerate(zip(chunks, trace)):
+        assert record['overlap_length'] == chunk['overlap'] <= experiment.OVERLAP
+        if index and chunk['overlap']:
+            prefix = chunk['content'][:chunk['overlap']]
+            assert chunks[index - 1]['core'].endswith(prefix)
+            assert not (len(prefix) < len(chunks[index - 1]['core']) and
+                        chunks[index - 1]['core'][-len(prefix)-1].isalnum() and prefix[0].isalnum())
+        pos = 0
+        for span in record['spans']:
+            assert span['start'] == pos
+            text = chunk['content'][span['start']:span['end']]
+            if span['kind'] == 'source':
+                assert text == paragraphs[0][0][span['paragraph_start']:span['paragraph_end']]
+            pos = span['end']
+        assert pos == len(chunk['content'])
+
+
+def test_word_tail_does_not_invent_boundary_inside_long_word():
+    units = experiment.make_units([('x' * 900, 1, 1)])
+    chunks = experiment.partition(units, 'A', overlap_strategy='word_tail')
+    assert chunks[1]['overlap'] == 0
+
+
+def test_word_tail_multi_source_trace_reconstructs_content():
+    paragraphs = [('One. ' * 80, 1, 1), ('Two. ' * 80, 2, 1), ('Three. ' * 80, 3, 1)]
+    units = experiment.make_units(paragraphs)
+    trace = []
+    chunks = experiment.partition(units, 'A', diagnostic=trace, overlap_strategy='word_tail')
+    sources = {(block, number): text for text, block, number in paragraphs}
+    for index, (chunk, record) in enumerate(zip(chunks, trace)):
+        if index and chunk['overlap']:
+            assert chunks[index - 1]['core'].endswith(chunk['content'][:chunk['overlap']])
+        pos = 0
+        for span in record['spans']:
+            assert span['start'] == pos
+            piece = chunk['content'][span['start']:span['end']]
+            if span['kind'] == 'source':
+                assert piece == sources[span['block'], span['paragraph']][span['paragraph_start']:span['paragraph_end']]
+            pos = span['end']
+        assert pos == len(chunk['content'])
