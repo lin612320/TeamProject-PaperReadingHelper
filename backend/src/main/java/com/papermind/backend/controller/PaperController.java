@@ -208,6 +208,51 @@ public class PaperController {
         return ApiResponse.ok(data);
     }
 
+    /**
+     * 同库其它文献（契约 1.4.0 / #153，operationId: listSiblings）。
+     *
+     * 问答栏 @ 二级下拉的数据源：同库、不含自己、不分页。
+     * kb_id 为空的历史文献按约定归入「未分类」，故默认库要连 NULL 一起算（与列表口径一致）。
+     * 越权与不存在都返回 2001 + 404，响应里不含他人文献。
+     */
+    @GetMapping("/{paperId}/siblings")
+    public ApiResponse<Map<String, Object>> siblings(@PathVariable Long paperId) {
+
+        long userId = UserContext.currentUserId();
+
+        // 1) 先确认这篇属于本人；查不到 = 不存在或别人的 → 2001 + 404
+        Long ownKbId;
+        try {
+            ownKbId = jdbcTemplate.queryForObject(
+                "SELECT kb_id FROM papers WHERE id = ? AND user_id = ?",
+                Long.class, paperId, userId);
+        } catch (EmptyResultDataAccessException e) {
+            throw new BizException(ErrorCode.PAPER_NOT_FOUND);
+        }
+
+        // 2) 解析目标库：NULL → 该用户的「未分类」库
+        long targetKb = knowledgeBaseService.resolveForWrite(userId, ownKbId);
+        String filter = knowledgeBaseService.isDefault(userId, targetKb)
+            ? " AND (kb_id = ? OR kb_id IS NULL)"
+            : " AND kb_id = ?";
+
+        // 3) 同库其它文献，字段与列表项一致，按 created_at DESC
+        List<Map<String, Object>> items = jdbcTemplate.queryForList(
+            "SELECT id, title, filename, "
+                + "page_count AS \"pageCount\", "
+                + "parse_status AS \"parseStatus\", "
+                + "source, "
+                + CREATED_AT_SQL
+                + "FROM papers WHERE user_id = ? AND id <> ?" + filter
+                + " ORDER BY created_at DESC",
+            userId, paperId, targetKb);
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", items.size());
+        data.put("items", items);
+        return ApiResponse.ok(data);
+    }
+
     @DeleteMapping("/{paperId}")
     public ApiResponse<Void> delete(@PathVariable Long paperId) {
 
