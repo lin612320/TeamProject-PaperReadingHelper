@@ -69,7 +69,7 @@ def is_heading(text):
     return bool(HEADING.fullmatch(normalize(text)))
 
 
-def make_units(paragraphs):
+def make_units(paragraphs, improved_sentences=False):
     units = []
     for paragraph in paragraphs:
         text, block = paragraph[:2]
@@ -82,7 +82,10 @@ def make_units(paragraphs):
             parts.append((text, True))
         else:
             start = 0
-            for match in SENTENCE_END.finditer(text):
+            pattern = re.compile(r'(?<=[.!?。！？])[\"\'”’)]*\s+|(?<=[。！？])(?=\S)') if improved_sentences else SENTENCE_END
+            for match in pattern.finditer(text):
+                if improved_sentences and re.search(r'\bet\s+al\.\s*$', text[start:match.end()], re.I):
+                    continue
                 parts.append((text[start:match.end()], False))
                 start = match.end()
             if start < len(text):
@@ -99,13 +102,15 @@ def make_units(paragraphs):
     return units
 
 
-def partition(units, mode, vectors=None, diagnostic=None):
+def partition(units, mode, vectors=None, diagnostic=None, overlap_strategy='sentences'):
     """Pack sentences; optionally append per-chunk content-to-paragraph spans.
 
     Tracing requires units from make_units() with paragraph-number triples.
     Offsets are zero-based, end-exclusive in stripped source paragraphs and
     chunk content; inserted separators and overlap are explicitly marked.
     """
+    if overlap_strategy not in ('sentences', 'word_tail'):
+        raise ValueError('unknown overlap strategy')
     if diagnostic is not None and any(
             not all(key in unit for key in ('paragraph', 'paragraph_start', 'paragraph_end'))
             for unit in units):
@@ -189,12 +194,29 @@ def partition(units, mode, vectors=None, diagnostic=None):
             diagnostic.append({'overlap_length': len(prefix), 'spans': spans})
         previous = ''
         previous_units = []
-        for u in reversed(group):
-            candidate = u['text'] + ('\n' + previous if previous else '')
-            if len(candidate) > OVERLAP:
-                break
-            previous = candidate
-            previous_units.insert(0, u)
+        if overlap_strategy == 'word_tail':
+            # Select a consecutive suffix of the previous core, without cutting a word.
+            # If no word starts within the budget, leave overlap empty.
+            start = next((m.start() for m in re.finditer(r'\S+', body)
+                          if m.start() >= len(body) - OVERLAP), len(body))
+            pos = 0
+            for u in group:
+                end = pos + len(u['text'])
+                if end > start:
+                    cut = max(0, start - pos)
+                    piece = {**u, 'text': u['text'][cut:]}
+                    if 'paragraph_start' in piece:
+                        piece['paragraph_start'] += cut
+                    previous_units.append(piece)
+                pos = end + 1
+            previous = '\n'.join(u['text'] for u in previous_units)
+        else:
+            for u in reversed(group):
+                candidate = u['text'] + ('\n' + previous if previous else '')
+                if len(candidate) > OVERLAP:
+                    break
+                previous = candidate
+                previous_units.insert(0, u)
     return chunks
 
 
