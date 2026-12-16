@@ -68,3 +68,22 @@ BEGIN
             FOREIGN KEY (kb_id) REFERENCES knowledge_base(id);
     END IF;
 END $$;
+
+-- 8) chunk_block（1.4.0 契约冻结形状；#161/R8 起填数据，未填时 /chunks 返回空数组）
+--    一个 chunk 可能由多个块拼成（跨栏/跨页），框不是一个而是多个，故下沉为子表。
+CREATE TABLE IF NOT EXISTS chunk_block (
+    id                BIGSERIAL    PRIMARY KEY,
+    chunk_id          BIGINT       NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
+    block_index       INT          NOT NULL,
+    page              INT          NOT NULL CHECK (page >= 1),
+    reading_order     INT,
+    bbox_x0           DOUBLE PRECISION CHECK (bbox_x0 BETWEEN 0 AND 1),
+    bbox_y0           DOUBLE PRECISION CHECK (bbox_y0 BETWEEN 0 AND 1),
+    bbox_x1           DOUBLE PRECISION CHECK (bbox_x1 BETWEEN 0 AND 1),
+    bbox_y1           DOUBLE PRECISION CHECK (bbox_y1 BETWEEN 0 AND 1),
+    bbox_mode         TEXT CHECK (bbox_mode IN ('precise', 'block')),
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    UNIQUE (chunk_id, block_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chunk_block_chunk ON chunk_block (chunk_id, block_index);

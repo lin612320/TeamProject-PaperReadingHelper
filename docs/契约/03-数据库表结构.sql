@@ -2,7 +2,7 @@
 -- PaperMind · 数据库表结构契约（PostgreSQL 16 + pgvector）
 -- ============================================================================
 -- 谁和谁的约定：P6 刘征（建表） ↔ P4 刘万礼（读写 papers） ↔ P5 吴啸天（读写 chunks）
--- 版本：1.1.0-frozen   冻结日期：2026-11-23（Beta W2，新增 users 表与 user_id 外键）
+-- 版本：1.4.0-frozen   冻结日期：2026-12-14（RC，`#166`：并入 RC 四表、chunk_block 与 kb 归属，并与实现逐列对账）
 --
 -- 【它管什么】
 --   三个人的代码都往这几张表读写，字段名错一个字母就查不出来。
@@ -26,6 +26,15 @@
 --   1.0.0  2026-10-24  四张表基线（papers / chunks / reading_session / annotation）
 --   1.1.0  2026-11-23  Beta 多用户隔离：新增 users 表；papers.user_id 加外键；
 --                       存量 papers 归 legacy 账号（user_id = 1）
+--   1.4.0  2026-12-14  RC（#166 冻结）：
+--                       ① 新增 knowledge_base / reading_event / qa_record / explain_record 四表，
+--                          papers 加 kb_id（为空 = 未分类，历史数据不回填）
+--                       ② 新增 chunk_block 子表（#161/R8 的 block 级粒度与多框来源）
+--                       ③ 按实现校正三处注释：knowledge_base「注册时自动建」→ 惰性创建；
+--                          explain_record.mode 取值 translate / explain → **translate / term**；
+--                          chunks.bbox_mode 注释仍是 1.3.1 之前的老语义（precise=单栏、block=双栏），
+--                          改为 1.3.1 的按精度判据
+--                       ④ 未启用的 reading_session / annotation 明确标注「RC 不做」
 -- ────────────────────────────────────────────────────────────
 
 -- pgvector 扩展：向量检索靠它，必须最先建
@@ -163,8 +172,9 @@ CREATE TABLE IF NOT EXISTS chunks (
     bbox_y1           DOUBLE PRECISION CHECK (bbox_y1 BETWEEN 0 AND 1),
 
     -- ↓ 2026-11-08 新增（契约 1.1.0 / #40 #41）：bbox 的精度来源
-    --   precise = 单栏正文，框对应原句所在块，前端可画细框
-    --   block   = 双栏或版面复杂，框是整段范围，前端不得当作逐句精确定位
+    --   ⚠️ 取值判据以 1.3.1 为准（旧注释「precise=单栏、block=双栏」已作废，BUG-023）：
+    --   precise = 框不跨栏，且只覆盖目标段落 —— 单栏、双栏都可能命中
+    --   block   = 框跨栏，或只能给整段并集 —— 前端不得当作逐句精确定位（画虚线）
     --   NULL    = 无坐标，前端退回「只跳页不画框」
     bbox_mode         TEXT CHECK (bbox_mode IN ('precise', 'block')),
 
@@ -180,8 +190,8 @@ CREATE TABLE IF NOT EXISTS chunks (
 
 COMMENT ON TABLE  chunks            IS '论文切片与向量，RAG 检索的数据源';
 COMMENT ON COLUMN chunks.page       IS '所在页码，从 1 开始，前端据此跳转';
-COMMENT ON COLUMN chunks.bbox_x0    IS '引用框左上 x，归一化 0~1；Alpha 为 NULL，Beta 填充';
-COMMENT ON COLUMN chunks.bbox_mode  IS 'bbox 精度来源：precise=逐句块，block=整段降级；NULL=无坐标';
+COMMENT ON COLUMN chunks.bbox_x0    IS '引用框左上 x，归一化 0~1；相对当页旋转后可视宽高';
+COMMENT ON COLUMN chunks.bbox_mode  IS 'bbox 精度（1.3.1 语义）：框不跨栏且只覆盖目标段落=precise；跨栏或只给整段并集=block；无坐标=NULL。与单栏/双栏无关';
 COMMENT ON COLUMN chunks.embedding  IS '向量，维度必须等于 1024（与 bge-m3 一致），换模型需重建';
 
 -- ────────────────────────────────────────────────────────────
@@ -213,8 +223,48 @@ CREATE INDEX IF NOT EXISTS idx_chunks_paper
 
 
 -- ============================================================================
--- 表 3：reading_session —— 阅读行为（RC 阶段「学术阅读周报」的数据源）
--- Alpha 阶段：**只建空表，不写入**
+-- 表 2b：chunk_block —— chunk 内的版面块（1.4.0 新增，#161 / R8）
+-- 谁写：P5（切片阶段保留每个 block 的边界与 reading_order，重解析幂等）
+-- 谁读：P5（生成 Citation.spans 多框）／ P4（/chunks 接口的 blocks[]）
+-- ============================================================================
+-- 为什么要有这张表（而不是在 chunks 上再加几个列）：
+--   一个 chunk 可能由多个块拼成（跨栏、跨页），框不是一个而是多个；
+--   列存只能存一个框，所以必须下沉成子表。前端拿 blocks[] 就能一段画一个框。
+--
+-- 与 chunks 的关系：chunk 是检索单位（向量、content），block 是显示单位（框）。
+-- 跨页 chunk 的每个 block 自带 page，因此天然给出「每页一个框」。
+CREATE TABLE IF NOT EXISTS chunk_block (
+    id                BIGSERIAL    PRIMARY KEY,
+    chunk_id          BIGINT       NOT NULL
+                      REFERENCES chunks(id) ON DELETE CASCADE,
+
+    block_index       INT          NOT NULL,                 -- chunk 内的块序号，从 0 起
+    page              INT          NOT NULL CHECK (page >= 1), -- 所在页，1 起
+    reading_order     INT,                                   -- 页内阅读顺序，与 chunks.reading_order 同口径
+
+    bbox_x0           DOUBLE PRECISION CHECK (bbox_x0 BETWEEN 0 AND 1),
+    bbox_y0           DOUBLE PRECISION CHECK (bbox_y0 BETWEEN 0 AND 1),
+    bbox_x1           DOUBLE PRECISION CHECK (bbox_x1 BETWEEN 0 AND 1),
+    bbox_y1           DOUBLE PRECISION CHECK (bbox_y1 BETWEEN 0 AND 1),
+    bbox_mode         TEXT CHECK (bbox_mode IN ('precise', 'block')),
+
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
+
+    -- 重解析幂等：同一 chunk 下 block_index 不重复（照 chunks 的 UNIQUE (paper_id, chunk_index) 做法）
+    UNIQUE (chunk_id, block_index)
+);
+
+COMMENT ON TABLE  chunk_block            IS 'chunk 内的版面块；用于 Citation.spans 多框与 /chunks 的 blocks[]（1.4.0 冻结形状，#161/R8 起填充）';
+COMMENT ON COLUMN chunk_block.block_index IS 'chunk 内块序号，从 0 起；与上传解析顺序一致';
+COMMENT ON COLUMN chunk_block.bbox_mode   IS '口径同 chunks.bbox_mode（1.3.1：按精度，与单双栏无关）';
+
+CREATE INDEX IF NOT EXISTS idx_chunk_block_chunk
+    ON chunk_block (chunk_id, block_index);
+
+
+-- ============================================================================
+-- 表 3：reading_session —— 阅读行为（**未启用**，保留位置）
+-- Alpha 阶段只建空表；RC 的心跳改落 reading_event（表 6），**本表不写**
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS reading_session (
     id                BIGSERIAL    PRIMARY KEY,
@@ -237,8 +287,8 @@ CREATE INDEX IF NOT EXISTS idx_reading_session_paper
 
 
 -- ============================================================================
--- 表 4：annotation —— 批注与书签（RC 阶段用）
--- Alpha 阶段：**只建空表，不写入**
+-- 表 4：annotation —— 批注与书签（**未启用**，保留位置）
+-- Alpha/RC 都**不写**：RC 出口三条不含批注导出（`#166` 冻结时明确）
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS annotation (
     id                BIGSERIAL    PRIMARY KEY,
@@ -275,14 +325,14 @@ CREATE TABLE IF NOT EXISTS knowledge_base (
     id                BIGSERIAL    PRIMARY KEY,
     user_id           BIGINT       NOT NULL
                       REFERENCES users(id) ON DELETE CASCADE,
-    name              TEXT         NOT NULL,                 -- 库名，1-32 字
+    name              TEXT         NOT NULL,                 -- 库名，去首尾空白后 1-32 字
     is_default        BOOLEAN      NOT NULL DEFAULT false,   -- true = 未分类，不可删不可改名
     created_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
 
     UNIQUE (user_id, name)                                  -- 同一用户下库名唯一
 );
 
-COMMENT ON TABLE  knowledge_base           IS '知识库；每个用户注册时自动建一个 is_default=true 的「未分类」';
+COMMENT ON TABLE  knowledge_base           IS '知识库。「未分类」为惰性创建：首次访问 /api/kb、首次上传/导入、首次带 kbId 查列表时由 KnowledgeBaseService.ensureDefault 建出，不在注册链路里';
 COMMENT ON COLUMN knowledge_base.is_default IS 'true = 未分类（不可删、不可改名）；false = 用户自建库';
 
 -- papers.kb_id 外键（papers 表建在前，这里补外键；幂等）
@@ -318,7 +368,7 @@ CREATE INDEX IF NOT EXISTS idx_reading_event_user_time
 
 
 -- ============================================================================
--- 表 7：qa_record —— 问答记录（RC 词云/周报数据源）
+-- 表 7：qa_record —— 问答记录（RC 周报数据源；词云接口不做，关键词仍取自本表）
 -- 谁写：P4（问答落库）
 -- 谁读：P4（词云/周报统计）
 -- ============================================================================
@@ -335,7 +385,7 @@ CREATE TABLE IF NOT EXISTS qa_record (
     created_at        TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
-COMMENT ON TABLE qa_record IS '问答记录；词云关键词取自 question 分词';
+COMMENT ON TABLE qa_record IS '问答记录；周报 Top10 关键词取自 question 分词（词云接口 1.4.0 明确不做，见 01 契约 not_in_rc）';
 
 CREATE INDEX IF NOT EXISTS idx_qa_record_user_time
     ON qa_record (user_id, created_at DESC);
@@ -353,7 +403,7 @@ CREATE TABLE IF NOT EXISTS explain_record (
     paper_id          BIGINT
                       REFERENCES papers(id) ON DELETE SET NULL,
     text              TEXT         NOT NULL,                 -- 划词原文
-    mode              TEXT         NOT NULL,                 -- translate / explain
+    mode              TEXT         NOT NULL,                 -- translate / term（1.4.0 校正：原写 explain，实现为 term）
     result            TEXT         NOT NULL,                 -- 译文 / 解释
     created_at        TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
@@ -408,3 +458,15 @@ CREATE TRIGGER trg_annotation_updated_at
 -- 4) 状态约束生效
 --    UPDATE papers SET parse_status = 'done' WHERE id = 1;
 --    -- 预期：violates check constraint "papers_parse_status_check"
+--
+-- 5) 1.4.0（RC）新增的表与列都在
+--    SELECT tablename FROM pg_tables
+--     WHERE tablename IN ('knowledge_base','reading_event','qa_record','explain_record','chunk_block');
+--    SELECT column_name FROM information_schema.columns
+--     WHERE table_name = 'papers' AND column_name = 'kb_id';
+--    SELECT column_name FROM information_schema.columns
+--     WHERE table_name = 'chunks' AND column_name IN ('reading_order','bbox_mode');
+--
+-- 6) 存量库补列（幂等，别用 down -v）
+--    docker compose exec -T postgres psql -U papermind -d papermind < scripts/migrate-rc-1.4.0.sql
+--    该脚本已含 1.4.0 全部新增：四表 + papers.kb_id + chunk_block（#166 冻结当天补上最后一节）。

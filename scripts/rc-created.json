@@ -1,0 +1,152 @@
+[
+  {
+    "key": "R1",
+    "num": 153,
+    "title": "[后端] 知识库补全：未分类兜底 + 按库分页 + 同库文献接口",
+    "skipped": true
+  },
+  {
+    "key": "R4",
+    "num": 154,
+    "title": "[后端] 统计三接口：/stats/calendar、/stats/day、/weekly",
+    "skipped": true
+  },
+  {
+    "key": "R6",
+    "num": 155,
+    "title": "[后端] 只读 chunk 接口（契约升 1.3.6）",
+    "skipped": true
+  },
+  {
+    "key": "R3",
+    "num": 156,
+    "title": "[前端] 阅读页心跳上报：翻页 / 滚出该页 / 页面隐藏各一次",
+    "skipped": true
+  },
+  {
+    "key": "R2",
+    "num": 157,
+    "title": "[前端] 知识库入口：建库/改名/删库 + 导入选库 + 按库浏览",
+    "skipped": true
+  },
+  {
+    "key": "R9",
+    "num": 158,
+    "title": "[前端] BUG-038 旋转页 90°/270° 引用框跨栏（S1）",
+    "skipped": true
+  },
+  {
+    "key": "R5",
+    "num": "159",
+    "title": "[前端] 学习记录页：阅读日历热力图 + 周报页（阅读周报看板）",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "12-27"
+  },
+  {
+    "key": "R7",
+    "num": "160",
+    "title": "[前端] 双栏判据升级到 chunk 级 + 缩放 50%/200% 定位重算 + 10 题套准",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "01-02"
+  },
+  {
+    "key": "R8",
+    "num": "161",
+    "title": "[AI] block/spans 多层粒度 + 多 bbox 输出",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "12-31"
+  },
+  {
+    "key": "R10",
+    "num": "162",
+    "title": "[AI] 概括类问答优化：跨 chunk 汇总 + 拒答口径（必达）",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "12-27"
+  },
+  {
+    "key": "R11",
+    "num": "163",
+    "title": "[部署] 一键部署可交付：交付包 + 干净目录从零起栈实测",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "01-02"
+  },
+  {
+    "key": "R12",
+    "num": "164",
+    "title": "[部署] 轻量并发验证 + RC 版备份还原演练",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "01-02"
+  },
+  {
+    "key": "R13",
+    "num": "165",
+    "title": "[测试] RC 用例表 v2.0 + 全量回归 + 无 P0/P1 收口",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "01-02"
+  },
+  {
+    "key": "R14",
+    "num": "166",
+    "title": "[契约] RC 契约 1.4.0 冻结 + 表结构对齐 + changelog",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "12-28"
+  },
+  {
+    "key": "R15",
+    "num": "167",
+    "title": "[文档] RC 出口条件定稿",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "12-30"
+  },
+  {
+    "key": "R16",
+    "num": "168",
+    "title": "[文档] 演示脚本 v2 + 答辩 PPT + 两次彩排",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "01-02"
+  },
+  {
+    "key": "R17",
+    "num": "169",
+    "title": "[发布] RC 收口：release 同步 + tag v1.0.0-rc + release notes",
+    "assignees": [
+      "lin612320"
+    ],
+    "due": "01-03"
+  },
+  {
+    "key": "R18",
+    "num": "170",
+    "title": "[团队] RC 模块优化记录：每人对自己模块的优化内容（常开，不关单）",
+    "assignees": [
+      "lin612320",
+      "star675411",
+      "hexag0n1",
+      "Linyuue",
+      "Cheongfan",
+      "lzzzzzasd",
+      "xingniansky"
+    ],
+    "due": "无（保持开放至答辩）"
+  }
+]

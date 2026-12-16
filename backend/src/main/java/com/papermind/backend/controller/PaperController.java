@@ -6,6 +6,10 @@ import com.papermind.backend.common.ErrorCode;
 import com.papermind.backend.service.KnowledgeBaseService;
 import com.papermind.backend.service.PaperImportService;
 import com.papermind.backend.service.ParseService;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpHeaders;
@@ -28,6 +32,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -145,6 +150,107 @@ public class PaperController {
             .contentType(MediaType.APPLICATION_PDF)
             .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + paperId + ".pdf\"")
             .body(bytes);
+    }
+
+    /**
+     * 返回每页的旋转角与「旋转后可视宽高」（BUG-038）。
+     *
+     * 口径与契约 x-conventions.coordinate.rotated_page 一致：
+     * 分母必须是用户实际看到的当页宽高，90°/270° 时与 CropBox 的宽高互换。
+     * 前端拿到 pageRotate 后：pageRotate % 180 != 0 表示该页横倒，
+     * 用 pageWidth/pageHeight 乘以 0~1 的百分比即可落在正确像素位置。
+     */
+    @GetMapping("/{paperId}/pages")
+    public ApiResponse<Map<String, Object>> pages(@PathVariable Long paperId) {
+
+        String storedPath;
+        try {
+            storedPath = jdbcTemplate.queryForObject(
+                "SELECT file_path FROM papers WHERE id = ? AND user_id = ?",
+                String.class, paperId, UserContext.currentUserId());
+        } catch (EmptyResultDataAccessException e) {
+            throw new BizException(ErrorCode.PAPER_NOT_FOUND);
+        }
+
+        File pdf = resolveFile(storedPath);
+        if (!pdf.isFile()) {
+            throw new BizException(ErrorCode.PAPER_NOT_FOUND);
+        }
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        try (PDDocument doc = Loader.loadPDF(pdf)) {
+            for (int i = 0; i < doc.getNumberOfPages(); i++) {
+                PDPage page = doc.getPage(i);
+                int pageRotate = ((page.getRotation() % 360) + 360) % 360;
+
+                // 扫描件常缺 CropBox，缺省时退回 MediaBox，避免 NPE
+                PDRectangle box = page.getCropBox();
+                if (box == null) {
+                    box = page.getMediaBox();
+                }
+                float rawWidth = box.getWidth();
+                float rawHeight = box.getHeight();
+                boolean turned = pageRotate == 90 || pageRotate == 270;
+
+                Map<String, Object> one = new HashMap<>();
+                one.put("page", i + 1);
+                one.put("pageRotate", pageRotate);
+                one.put("pageWidth", turned ? rawHeight : rawWidth);
+                one.put("pageHeight", turned ? rawWidth : rawHeight);
+                items.add(one);
+            }
+        } catch (IOException e) {
+            throw new BizException(ErrorCode.STORAGE_ERROR);
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("items", items);
+        return ApiResponse.ok(data);
+    }
+
+    /**
+     * 同库其它文献（契约 1.4.0 / #153，operationId: listSiblings）。
+     *
+     * 问答栏 @ 二级下拉的数据源：同库、不含自己、不分页。
+     * kb_id 为空的历史文献按约定归入「未分类」，故默认库要连 NULL 一起算（与列表口径一致）。
+     * 越权与不存在都返回 2001 + 404，响应里不含他人文献。
+     */
+    @GetMapping("/{paperId}/siblings")
+    public ApiResponse<Map<String, Object>> siblings(@PathVariable Long paperId) {
+
+        long userId = UserContext.currentUserId();
+
+        // 1) 先确认这篇属于本人；查不到 = 不存在或别人的 → 2001 + 404
+        Long ownKbId;
+        try {
+            ownKbId = jdbcTemplate.queryForObject(
+                "SELECT kb_id FROM papers WHERE id = ? AND user_id = ?",
+                Long.class, paperId, userId);
+        } catch (EmptyResultDataAccessException e) {
+            throw new BizException(ErrorCode.PAPER_NOT_FOUND);
+        }
+
+        // 2) 解析目标库：NULL → 该用户的「未分类」库
+        long targetKb = knowledgeBaseService.resolveForWrite(userId, ownKbId);
+        String filter = knowledgeBaseService.isDefault(userId, targetKb)
+            ? " AND (kb_id = ? OR kb_id IS NULL)"
+            : " AND kb_id = ?";
+
+        // 3) 同库其它文献，字段与列表项一致，按 created_at DESC
+        List<Map<String, Object>> items = jdbcTemplate.queryForList(
+            "SELECT id, title, filename, "
+                + "page_count AS \"pageCount\", "
+                + "parse_status AS \"parseStatus\", "
+                + "source, "
+                + CREATED_AT_SQL
+                + "FROM papers WHERE user_id = ? AND id <> ?" + filter
+                + " ORDER BY created_at DESC",
+            userId, paperId, targetKb);
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", items.size());
+        data.put("items", items);
+        return ApiResponse.ok(data);
     }
 
     @DeleteMapping("/{paperId}")
