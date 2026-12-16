@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { getPaper, askQuestion, explainText } from '../api/papers'
 import { useSettings } from '../composables/useSettings'
 import { useAuth } from '../composables/useAuth'
+import { useReadingHeartbeat } from '../composables/useReadingHeartbeat'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import PomodoroTimer from '../components/PomodoroTimer.vue'
@@ -14,7 +15,7 @@ const route = useRoute()
 const { settings, isConfigured } = useSettings()
 const { auth } = useAuth()
 const paperId = Number(route.params.paperId)
-
+const heartbeat = useReadingHeartbeat()
 
 const PDF_API_BASE = import.meta.env.VITE_API_BASE || ''
 const FALLBACK_SAMPLE = '/sample.pdf'
@@ -716,6 +717,8 @@ async function flushZoom() {
 
 watch(currentPage, (page) => {
   if (!editingPage.value) pageInput.value = page
+  // #156 翻页 / 滚出该页：结算上一页停留时长，并开始计当前页
+  heartbeat.onPage(page, Number(route.params.paperId))
 })
 
 // P3: Q&A 侧栏
@@ -1001,10 +1004,20 @@ function handleDocumentMouseUp(e) {
   nextTick(() => handleSelection())
 }
 
+// #156 页面隐藏：结算当前页并重置计时起点（隐藏期不计入停留）
+function handleVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    heartbeat.onHide()
+  }
+}
+
 onMounted(async () => {
   await loadPaper()
   await loadDocument()
   document.addEventListener('mouseup', handleDocumentMouseUp)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  // #156 文档就绪后开始计当前页停留（watch 非 immediate，初始页需手动启动）
+  heartbeat.onPage(currentPage.value, Number(route.params.paperId))
   if (route.query.focus === 'qa') {
     nextTick(() => {
       questionInput.value?.focus()
@@ -1018,12 +1031,17 @@ watch(
     if (route.name === 'reader') {
       loadPaper()
       loadDocument()
+      // #156 切换文献：结算旧文献当前页，并从新文献第 1 页重新计时
+      heartbeat.onPage(1, Number(route.params.paperId))
     }
   }
 )
 
 onBeforeUnmount(() => {
   document.removeEventListener('mouseup', handleDocumentMouseUp)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  // #156 离开阅读页：结算最后一页
+  heartbeat.onUnmount()
   if (scrollRafId) {
     cancelAnimationFrame(scrollRafId)
     scrollRafId = 0
