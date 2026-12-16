@@ -231,19 +231,23 @@ export async function askQuestion(paperId, question, aiConfig = null) {
 
 // 关键词检索外部学术库
 // source 默认 arxiv；返回 { items, total, degraded, cached }
-export async function searchPapers(keyword, source = 'arxiv', page = 1, size = 10) {
+export async function searchPapers(keyword, source = 'arxiv', page = 1, size = 10, year = null) {
   const params = new URLSearchParams({
     keyword,
     source,
     page: String(page),
     size: String(size),
   })
+  if (year !== null && year !== undefined && year !== '') {
+    params.set('year', String(year))
+  }
 
   const data = await request(`/api/search?${params.toString()}`)
 
   return {
     items: data?.items ?? [],
-    total: data?.total ?? 0,
+    total: data?.total ?? null,
+    totals: data?.totals ?? null,
     degraded: data?.degraded === true,
     cached: data?.cached === true,
   }

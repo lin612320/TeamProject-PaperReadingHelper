@@ -59,14 +59,22 @@ public class ArxivClient {
      * @param maxResults 本页条数（≤50）
      */
     public Result search(String keyword, int start, int maxResults) throws Exception {
+        return search(keyword, start, maxResults, null);
+    }
+
+    public Result search(String keyword, int start, int maxResults, Integer year) throws Exception {
         String query = "all:\"" + keyword.replace("\"", " ") + "\"";
+        if (year != null) {
+            // 年份筛选下推：arXiv 的 submittedDate 区间（整年）
+            query += " AND submittedDate:[" + year + "01010000 TO " + year + "12312359]";
+        }
         String url = arxivUrl
             + "?search_query=" + URLEncoder.encode(query, StandardCharsets.UTF_8)
             + "&start=" + start
             + "&max_results=" + maxResults
             + "&sortBy=relevance&sortOrder=descending"; //相关度倒序
 
-        log.info("arxiv search keyword={} start={} max={}", keyword, start, maxResults);
+        log.info("arxiv search keyword={} start={} max={} year={}", keyword, start, maxResults, year);
 
         byte[] body = fetchWithRetry(url);
         return parse(body);

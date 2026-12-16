@@ -59,16 +59,24 @@ public class OpenAlexClient {
     }
 
     public Result search(String keyword, int page, int size) throws Exception {
+        return search(keyword, page, size, null);
+    }
+
+    public Result search(String keyword, int page, int size, Integer year) throws Exception {
         String url = openAlexUrl
             + "?search=" + URLEncoder.encode(keyword, StandardCharsets.UTF_8)
             + "&page=" + page
             + "&per-page=" + size;
+        if (year != null) {
+            // 年份筛选下推：OpenAlex 的 publication_year filter
+            url += "&filter=" + URLEncoder.encode("publication_year:" + year, StandardCharsets.UTF_8);
+        }
 
         if (openAlexMailto != null && !openAlexMailto.isBlank()) {
             url += "&mailto=" + URLEncoder.encode(openAlexMailto.trim(), StandardCharsets.UTF_8);
         }
 
-        log.info("openalex search keyword={} page={} size={}", keyword, page, size);
+        log.info("openalex search keyword={} page={} size={} year={}", keyword, page, size, year);
         return parse(fetchWithRetry(url));
     }
 

@@ -8,12 +8,24 @@ const router = useRouter()
 const keyword = ref('')
 const source = ref('arxiv')
 const items = ref([])
-const total = ref(0)
 const loading = ref(false)
 const errorMessage = ref('')
 const degraded = ref(false)
 const importingId = ref(null)
 const searched = ref(false)
+
+// 1.4.2：检索条数（10 的步长 10–50）与年份（精确到年；'' = 不限）
+const size = ref(10)
+const year = ref('')
+const sizeOptions = [10, 20, 30, 40, 50]
+const yearOptions = computed(() => {
+  const now = new Date().getFullYear()
+  const list = []
+  for (let y = now; y >= 2015; y--) list.push(y)
+  return list
+})
+// 不再显示「约 N 条」（上游 total 口径不可比，容易误导）：只报本次实际显示几条
+const resultSummary = computed(() => `本次显示 ${items.value.length} 条`)
 
 // 页头说明随所选来源变化
 const sourceNote = computed(() => {
@@ -33,9 +45,14 @@ async function handleSearch() {
   degraded.value = false
 
   try {
-    const result = await searchPapers(kw, source.value, 1, 10)
+    const result = await searchPapers(
+      kw,
+      source.value,
+      1,
+      size.value,
+      year.value === '' ? null : Number(year.value)
+    )
     items.value = result.items
-    total.value = result.total
     degraded.value = result.degraded
     searched.value = true
   } catch (error) {
@@ -45,9 +62,9 @@ async function handleSearch() {
   }
 }
 
-// #110 切换来源后自动重新检索，避免停留在上一来源的结果（不串结果）。
+// #110 切换来源/条数/年份后自动重新检索，避免停留在上一组条件的结果（不串结果）。
 // 仅当有关键词且不在加载中时触发；空关键词不检索（由 handleSearch 校验）。
-watch(source, () => {
+watch([source, size, year], () => {
   if (keyword.value.trim() && !loading.value) {
     handleSearch()
   }
@@ -128,6 +145,15 @@ function sourceLabel(src) {
           <option value="all">全部</option>
         </select>
 
+        <select v-model.number="size" class="source-select" :disabled="loading" aria-label="检索条数">
+          <option v-for="n in sizeOptions" :key="n" :value="n">{{ n }} 条</option>
+        </select>
+
+        <select v-model="year" class="source-select" :disabled="loading" aria-label="检索年份">
+          <option value="">不限年份</option>
+          <option v-for="y in yearOptions" :key="y" :value="String(y)">{{ y }} 年</option>
+        </select>
+
         <button class="btn btn-primary" type="submit" :disabled="loading">
           {{ loading ? '检索中…' : '检索' }}
         </button>
@@ -201,7 +227,7 @@ function sourceLabel(src) {
         </article>
 
         <div v-if="items.length > 0" class="list-foot">
-          <span>约找到 {{ total }} 条 · 显示前 {{ items.length }} 条</span>
+          <span>{{ resultSummary }}</span>
           <RouterLink to="/library">去文献库 →</RouterLink>
         </div>
       </section>

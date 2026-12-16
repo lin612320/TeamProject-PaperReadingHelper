@@ -66,6 +66,7 @@ public class SearchController {
     public ApiResponse<Map<String, Object>> search(
         @RequestParam(required = false) String keyword,
         @RequestParam(required = false) String source,
+        @RequestParam(required = false) Integer year,
         @RequestParam(defaultValue = "1") int page,
         @RequestParam(defaultValue = "10") int size) {
 
@@ -78,6 +79,9 @@ public class SearchController {
         if (page < 1 || size < 1 || size > 50) {
             throw new BizException(ErrorCode.INVALID_PARAM);
         }
+        if (year != null && (year < 1900 || year > 2100)) {
+            throw new BizException(ErrorCode.INVALID_PARAM);
+        }
 
         String mode = normalizeSource(source);
         String kw = keyword.trim();
@@ -86,7 +90,7 @@ public class SearchController {
             log.debug("检索分页参数已废弃，按第一页处理 keyword={} page={}", kw, page);
         }
 
-        String key = cacheKey(mode, kw, size);
+        String key = cacheKey(mode, kw, size, year);
         CachedHit hit = readCache(key);
         if (hit != null) {
             return ApiResponse.ok(hit.data, "离线缓存（更新时间 " + hit.cachedAt + "）");
@@ -94,19 +98,24 @@ public class SearchController {
 
         if (!MODE_ALL.equals(mode)) {
             int count = Math.min(size, FETCH_CAP);
-            Fetch fetch = MODE_ARXIV.equals(mode) ? fetchArxiv(kw, count) : fetchOpenAlex(kw, count);
+            Fetch fetch = MODE_ARXIV.equals(mode) ? fetchArxiv(kw, count, year) : fetchOpenAlex(kw, count, year);
             return singleSourceResponse(mode, key, fetch, size);
         }
 
         int fetchEach = Math.min(size * 2, FETCH_CAP);
-        return mergedResponse(key, kw, fetchEach, size);
+        return mergedResponse(key, kw, fetchEach, size, year);
     }
 
     private ApiResponse<Map<String, Object>> singleSourceResponse(String mode, String key, Fetch fetch, int size) {
+        Map<String, Object> totals = new HashMap<>();
+        totals.put("arxiv", null);
+        totals.put("openalex", null);
+
         Map<String, Object> data = new HashMap<>();
         if (fetch.error != null) {
             log.error("{} 检索失败", mode, fetch.error);
             data.put("total", 0);
+            data.put("totals", totals);
             data.put("items", List.of());
             data.put("degraded", true);
             data.put("cached", false);
@@ -118,28 +127,35 @@ public class SearchController {
             items = new ArrayList<>(items.subList(0, size));
         }
 
+        totals.put(mode, fetch.total);
         data.put("total", fetch.total);
+        data.put("totals", totals);
         data.put("items", items);
         data.put("degraded", false);
         data.put("cached", false);
-        writeCache(key, fetch.total, items);
+        writeCache(key, fetch.total, totals, items);
         return ApiResponse.ok(data);
     }
 
-    private ApiResponse<Map<String, Object>> mergedResponse(String key, String keyword, int fetchEach, int size) {
+    private ApiResponse<Map<String, Object>> mergedResponse(String key, String keyword, int fetchEach, int size, Integer year) {
         CompletableFuture<Fetch> arxivFuture =
-            CompletableFuture.supplyAsync(() -> fetchArxiv(keyword, fetchEach), searchExecutor);
+            CompletableFuture.supplyAsync(() -> fetchArxiv(keyword, fetchEach, year), searchExecutor);
         CompletableFuture<Fetch> openAlexFuture =
-            CompletableFuture.supplyAsync(() -> fetchOpenAlex(keyword, fetchEach), searchExecutor);
+            CompletableFuture.supplyAsync(() -> fetchOpenAlex(keyword, fetchEach, year), searchExecutor);
 
         Fetch arxiv = arxivFuture.join();
         Fetch openAlex = openAlexFuture.join();
+
+        Map<String, Object> totals = new HashMap<>();
+        totals.put("arxiv", arxiv.error == null ? Integer.valueOf(arxiv.total) : null);
+        totals.put("openalex", openAlex.error == null ? Integer.valueOf(openAlex.total) : null);
 
         Map<String, Object> data = new HashMap<>();
 
         if (arxiv.error != null && openAlex.error != null) {
             log.error("两源检索均失败 keyword={}", keyword, arxiv.error);
             data.put("total", 0);
+            data.put("totals", totals);
             data.put("items", List.of());
             data.put("degraded", true);
             data.put("cached", false);
@@ -148,12 +164,13 @@ public class SearchController {
 
         List<Map<String, Object>> pool =
             SearchMerger.merge(arxiv.items, openAlex.items, Integer.MAX_VALUE);
-        int total = pool.size();
         List<Map<String, Object>> items = pool.size() > size
             ? new ArrayList<>(pool.subList(0, size))
             : pool;
 
-        data.put("total", total);
+        // 1.4.2（方案 A）：双源 total 不再用候选池大小（原 bug）；分源命中数看 totals
+        data.put("total", null);
+        data.put("totals", totals);
         data.put("items", items);
         data.put("degraded", false);
         data.put("cached", false);
@@ -167,14 +184,14 @@ public class SearchController {
             return ApiResponse.ok(data, "OpenAlex 暂不可用，已返回 arXiv 结果");
         }
 
-        writeCache(key, total, items);
+        writeCache(key, null, totals, items);
         return ApiResponse.ok(data);
     }
 
-    private Fetch fetchArxiv(String keyword, int count) {
+    private Fetch fetchArxiv(String keyword, int count, Integer year) {
         Fetch fetch = new Fetch();
         try {
-            ArxivClient.Result result = arxivClient.search(keyword, 0, count);
+            ArxivClient.Result result = arxivClient.search(keyword, 0, count, year);
             fetch.items = result.items;
             fetch.total = result.total;
         } catch (Exception e) {
@@ -189,10 +206,10 @@ public class SearchController {
         return fetch;
     }
 
-    private Fetch fetchOpenAlex(String keyword, int count) {
+    private Fetch fetchOpenAlex(String keyword, int count, Integer year) {
         Fetch fetch = new Fetch();
         try {
-            OpenAlexClient.Result result = openAlexClient.search(keyword, 1, count);
+            OpenAlexClient.Result result = openAlexClient.search(keyword, 1, count, year);
             fetch.items = result.items;
             fetch.total = result.total;
         } catch (Exception e) {
@@ -229,8 +246,9 @@ public class SearchController {
         String cachedAt;
     }
 
-    private String cacheKey(String mode, String keyword, int size) {
-        return "search:pool:" + mode + ":" + Integer.toHexString(keyword.hashCode()) + ":s" + size;
+    private String cacheKey(String mode, String keyword, int size, Integer year) {
+        return "search:pool:" + mode + ":" + Integer.toHexString(keyword.hashCode())
+            + ":s" + size + ":y" + (year == null ? "all" : year);
     }
 
     private CachedHit readCache(String key) {
@@ -246,6 +264,7 @@ public class SearchController {
             CachedHit hit = new CachedHit();
             Map<String, Object> data = new HashMap<>();
             data.put("total", cached.get("total"));
+            data.put("totals", cached.get("totals"));
             data.put("items", cached.get("items"));
             data.put("cached", true);
             data.put("degraded", false);
@@ -258,10 +277,12 @@ public class SearchController {
         }
     }
 
-    private void writeCache(String key, int total, List<Map<String, Object>> items) {
+    private void writeCache(String key, Integer total, Map<String, Object> totals,
+                            List<Map<String, Object>> items) {
         try {
             Map<String, Object> value = new HashMap<>();
             value.put("total", total);
+            value.put("totals", totals);
             value.put("items", items);
             value.put("cachedAt", ZonedDateTime.now(ZONE).format(TIME_FMT));
             redis.opsForValue().set(key, objectMapper.writeValueAsString(value), Duration.ofHours(24));
