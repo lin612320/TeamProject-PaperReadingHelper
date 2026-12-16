@@ -1,9 +1,13 @@
 openapi: 3.0.3
 info:
   title: PaperMind API
-  version: 1.4.0-frozen
+  version: 1.4.1-frozen
   description: |
     PaperMind 论文阅读助手接口契约（**1.3.5 于 2026-12-01 冻结：补 total 语义、papers 字段按实现校正、检索超时改 30 秒**；1.3.4 于 2026-11-27 冻结：explain 后端上限降到 12 秒、前端 15 秒**；1.3.3 于 2026-11-27 冻结：超时文案 30s→25s；1.3.2 于 2026-11-24 冻结：新增 5001 DATABASE_ERROR；1.3.1 于 2026-11-20 冻结：修正 bboxMode 语义；1.3.0 于 2026-11-17 由 P1 拍板冻结；沿用 1.0.0 的做法——先冻结、在例会向全员通报，**不等回执**。1.0.0 于 2026-10-24、1.1.0 于 2026-11-08、1.2.0 于 2026-11-10 冻结，变更须经 P1 并升版本号）。
+
+    **1.4.1 于 2026-12-15 冻结（删库语义调整，P1 拍板）**——只改 `DELETE /api/kb/{kbId}` 一条语义：
+    **不再要求「仅空库可删」**；删库时库内文献一律移入「未分类」（`papers.kb_id` 置 NULL，与历史数据同口径）。
+    起因：`#157`（R2）验收写的是「删库后库内文献回到未分类」，与 1.4.0 的「仅空库可删」相矛盾，12-15 组长裁定**以 R2 为准**，改契约与实现。其余接口零改动。
 
     **1.4.0 于 2026-12-14 冻结（RC 版，`#166`）**——沿用 1.3.5 的做法：先冻结、站会通报，不等回执。
     1.4.0 是 RC 唯一对外契约，冻结后只允许按 `x-conventions.freeze.change_policy` 升版本。
@@ -542,27 +546,32 @@ paths:
       tags: [knowledge-base]
       summary: 删除知识库
       description: |
-        **仅空库可删**。判定顺序固定：
+        **删库时，库内文献一律移入「未分类」**（1.4.1 起；此前 1.4.0 要求「仅空库可删」，12-15 组长裁定改以 `#157` R2 验收为准）。
+        判定顺序固定：
 
         1. 库不存在或不属于当前用户 → **2001 + 404**
         2. 「未分类」→ 1001（不可删）
-        3. 库内还有文献 → 1001「库内还有 N 篇文献，请先移走」
+        3. 其余任何库（**空库与非空库都可删**）→ 200：
+           - 库内文献的 `kb_id` 置为 **NULL**（空 = 「未分类」，与历史数据同口径，不回填别的库 id）
+           - 删除该知识库记录本身
+           - 两步在同一事务内完成：**不得出现「库删了、文献还指向旧库 id」或部分迁移**
+           - 不删除文献、不清理 `chunks` / `reading_event` / `qa_record`
 
-        **不做**「删库时自动把文献搬回未分类」——迁移动作由用户显式做，避免删库顺手改掉他人数据的归属。
+        响应只回 `{code:0}`，不返回被迁移的文献数（前端需要时刷新列表即可）。
       operationId: deleteKnowledgeBase
-      x-status: implemented-1.4.0
+      x-status: implemented-1.4.1
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/KbId"
       responses:
         "200":
-          description: ok，`data` 为 null
+          description: ok（`data` 为 null）；库内文献已归入「未分类」
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiResponse"
         "400":
-          description: 1001 未分类不可删 / 库非空
+          description: 1001 「未分类」不可删
           content:
             application/json:
               schema:
@@ -1620,6 +1629,7 @@ x-conventions:
     frozen_at_1_3_0: 2026-11-17
     frozen_at_1_3_1: 2026-11-20
     frozen_at_1_4_0: 2026-12-14
+    frozen_at_1_4_1: 2026-12-15
     review_gate: 2026-10-24 由 P1 林子航裁定提前冻结（未经集体评审，D1 站会向全员通报）
     review_gate_1_3_0: |
       2026-11-17 由 P1 拍板冻结，沿用 1.0.0 的先例：**先冻结、11-19 例会向全员通报，不等回执**。
@@ -1784,6 +1794,22 @@ x-conventions:
           **本版不改**：三个 auth 接口、`/api/papers` 上传/详情/文件、`/api/explain`、
           `/api/search`、`/api/papers/import`、错误码表既有条目（仅补 2001 的两种文案说明）。
 
+      - version: 1.4.1-frozen
+        date: 2026-12-15
+        status: frozen（P1 拍板；站会通报）
+        issue: "#157（R2）"
+        note: |
+          **只改一条语义：`DELETE /api/kb/{kbId}` 由「仅空库可删」改为「删库时库内文献移入未分类」。**
+
+          1. 起因：`#157`（R2）验收写「删库后库内文献回到『未分类』」，与 1.4.0 的「仅空库可删」矛盾；
+             12-15 组长裁定**以 R2 为准**，改契约与实现（不改 issue 验收）
+          2. 契约：删除 `/api/kb/{kbId}` 的「非空 → 1001」分支；删库时库内 `kb_id` 一律置 NULL
+             （空 = 未分类，与历史数据同口径）；两步同事务，不删文献、不清 chunks/记录表
+          3. 实现：`KnowledgeBaseService.delete` 由「非空抛 1001」改为「先迁未分类、再删库」（P4 代码，P1 同步改）
+          4. 不变：「未分类」仍不可删、不可改名；越权与不存在仍 2001 + 404；不新增错误码
+          5. 版本说明：改的是语义不是字段，按 change_policy 本应 major 2.0.0；但 RC 是最后一轮、
+             且 1.4.x 未对外发布，P1 裁定以 **1.4.1-frozen** 记录，避免 1.4.0 刚冻结两天就跳大版本
+
   # ↓↓↓ 1.3.0 新增：三条全队约定（#51 #52 #53） ↓↓↓
   auth:
     header: "Authorization: Bearer <token>"
@@ -1847,7 +1873,7 @@ x-conventions:
     lazy_create: 「未分类」在首次访问 /api/kb、首次上传/导入、首次带 kbId 查列表时创建，**不放进注册链路**
     name_unique: 同一 user_id 下库名唯一（UNIQUE (user_id, name)）；重名 1001「已存在同名知识库」
     name_rule: 去首尾空白后 1–32 字；空或超长 1001「库名需 1-32 字」
-    delete_rule: 仅空库可删；非空 1001「库内还有 N 篇文献，请先移走」；「未分类」不可删
+    delete_rule: 非「未分类」的库都可删（空库与非空库均可）；删库时库内文献 kb_id 置 NULL 移入「未分类」，与删库同事务；「未分类」不可删（1.4.1 改，原 1.4.0 为仅空库可删）
     papers_kb: papers.kb_id 可空；为空一律视为「未分类」，历史数据不回填；查「未分类」必须连 kb_id IS NULL 一起算
     at_scope: 以 @ 触发，一次只能在一个库内选文章，不支持跨库混选；最多 5 篇
     config_source: 事实来源 KnowledgeBaseService（#113 骨架已实现，R1/R2 在其上补 siblings 与界面）
@@ -1905,7 +1931,7 @@ x-conventions:
     - 自定义统计周期（只做自然周）
     - 知识库共享 / 协作
     - 跨用户对比排行
-    - 删库时自动把文献迁回「未分类」（要求用户先移走，不让删库顺手改归属）
+    # 注：1.4.1 起「删库时库内文献移入未分类」已从 not_in_rc 移出、改为正式语义（见 DELETE /api/kb/{kbId}）
   # ↑↑↑ 1.4.0 新增结束 ↑↑↑
 
   # ↑↑↑ 1.3.0 新增结束 ↑↑↑

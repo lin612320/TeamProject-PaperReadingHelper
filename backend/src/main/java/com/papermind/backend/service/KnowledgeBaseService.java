@@ -6,6 +6,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
 import java.util.List;
@@ -95,17 +96,21 @@ public class KnowledgeBaseService {
         }
     }
 
+    /**
+     * 删除知识库（契约 1.4.1 / #157 R2 口径）：
+     * 非「未分类」的库都可以删（空库、非空库均可）；库内文献先移入「未分类」
+     * （kb_id 置 NULL，与历史数据同口径），再删库记录。
+     *
+     * 两步必须在同一事务内，避免出现「库已删、文献还指向旧 kb_id」。
+     * 不删文献、不清 chunks / 记录表。越权或不存在 → KB_NOT_FOUND（2001 + 404）。
+     */
+    @Transactional
     public void delete(long userId, long kbId) {
         Map<String, Object> kb = require(userId, kbId);
         if (Boolean.TRUE.equals(kb.get("isDefault"))) {
             throw new BizException(ErrorCode.INVALID_PARAM, "「未分类」不可删除");
         }
-        Integer count = jdbc.queryForObject(
-            "SELECT count(*) FROM papers WHERE kb_id = ? AND user_id = ?",
-            Integer.class, kbId, userId);
-        if (count != null && count > 0) {
-            throw new BizException(ErrorCode.INVALID_PARAM, "库内还有 " + count + " 篇文献，请先移走");
-        }
+        jdbc.update("UPDATE papers SET kb_id = NULL WHERE kb_id = ? AND user_id = ?", kbId, userId);
         jdbc.update("DELETE FROM knowledge_base WHERE id = ? AND user_id = ?", kbId, userId);
     }
 
