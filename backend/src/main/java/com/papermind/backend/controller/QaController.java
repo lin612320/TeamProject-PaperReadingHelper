@@ -23,7 +23,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -53,17 +56,24 @@ public class QaController {
     @PostMapping("/ask")
     public ApiResponse<Map<String, Object>> ask(@RequestBody Map<String, Object> body) {
 
-        Object paperIdRaw = body.get("paperId");
-        Object questionRaw = body.get("question");
+        // #176：paperIds 与 paperId 二选一；两个都给以 paperIds 为准（paperId 忽略）
+        List<Long> paperIds = parsePaperIds(body.get("paperIds"));
 
-        if (paperIdRaw == null || questionRaw == null) {
-            throw new BizException(ErrorCode.INVALID_PARAM);
+        Long paperId = null;
+        if (paperIds == null) {
+            Object paperIdRaw = body.get("paperId");
+            if (paperIdRaw == null) {
+                throw new BizException(ErrorCode.INVALID_PARAM);
+            }
+            try {
+                paperId = Long.parseLong(String.valueOf(paperIdRaw));
+            } catch (NumberFormatException e) {
+                throw new BizException(ErrorCode.INVALID_PARAM);
+            }
         }
 
-        long paperId;
-        try {
-            paperId = Long.parseLong(String.valueOf(paperIdRaw));
-        } catch (NumberFormatException e) {
+        Object questionRaw = body.get("question");
+        if (questionRaw == null) {
             throw new BizException(ErrorCode.INVALID_PARAM);
         }
 
@@ -75,34 +85,35 @@ public class QaController {
             throw new BizException(ErrorCode.INVALID_PARAM);
         }
 
-        String status;
-        try {
-            status = jdbcTemplate.queryForObject(
-                "SELECT parse_status FROM papers WHERE id = ? AND user_id = ?",
-                String.class, paperId, UserContext.currentUserId());
-        } catch (EmptyResultDataAccessException e) {
-            throw new BizException(ErrorCode.PAPER_NOT_FOUND);
-        }
-
-        if (!"ready".equals(status)) {
-            throw new BizException(ErrorCode.PAPER_NOT_READY);
+        if (paperIds != null) {
+            checkPapersReady(paperIds);
+        } else {
+            checkPapersReady(Collections.singletonList(paperId));
         }
 
         Map<String, Object> req = new HashMap<>();
-        req.put("paperId", paperId);
         req.put("question", question);
         req.put("topK", 3);
         req.put("maxCitations", 3);
+        if (paperIds != null) {
+            // 多文献：转发 paperIds；R20 落地前 ai-service 仍要求 paperId，故同时带首篇，
+            // R20 上线后以 paperIds 为准
+            req.put("paperIds", paperIds);
+            req.put("paperId", paperIds.get(0));
+        } else {
+            req.put("paperId", paperId);
+        }
 
         putIfPresent(req, "apiKey", body.get("apiKey"));
         putIfPresent(req, "baseUrl", body.get("baseUrl"));
         putIfPresent(req, "model", body.get("model"));
 
-        Map<?, ?> aiResp = callAiService(req, paperId);
+        Map<?, ?> aiResp = callAiService(req, paperId, paperIds);
 
         Object tokenUsage = aiResp.get("tokenUsage");
         if (tokenUsage != null) {
-            log.info("qa tokenUsage paperId={} usage={}", paperId, tokenUsage);
+            log.info("qa tokenUsage {} usage={}",
+                paperIds != null ? "paperIds=" + paperIds : "paperId=" + paperId, tokenUsage);
         }
 
         Map<String, Object> data = new HashMap<>();
@@ -113,11 +124,56 @@ public class QaController {
         // #112：问答成功后落库，失败路径不会走到这里
         String answerText = data.get("answer") == null ? "" : String.valueOf(data.get("answer"));
         if (!answerText.isEmpty()) {
+            // #176：多文献无单一来源，qa_record.paper_id 置 NULL（表已允许）
             recordService.recordQa(
                 UserContext.currentUserId(), paperId, question, answerText,
                 data.get("citations"), null);
         }
         return ApiResponse.ok(data);
+    }
+
+    private List<Long> parsePaperIds(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof List<?>)) {
+            throw new BizException(ErrorCode.INVALID_PARAM);
+        }
+        List<?> rawList = (List<?>) raw;
+        if (rawList.isEmpty() || rawList.size() > 5) {
+            throw new BizException(ErrorCode.INVALID_PARAM);
+        }
+        List<Long> ids = new ArrayList<>(rawList.size());
+        for (Object item : rawList) {
+            long id;
+            try {
+                id = Long.parseLong(String.valueOf(item));
+            } catch (NumberFormatException e) {
+                throw new BizException(ErrorCode.INVALID_PARAM);
+            }
+            if (id <= 0) {
+                throw new BizException(ErrorCode.INVALID_PARAM);
+            }
+            ids.add(id);
+        }
+        return ids;
+    }
+
+    private void checkPapersReady(List<Long> paperIds) {
+        for (Long paperId : paperIds) {
+            String status;
+            try {
+                status = jdbcTemplate.queryForObject(
+                    "SELECT parse_status FROM papers WHERE id = ? AND user_id = ?",
+                    String.class, paperId, UserContext.currentUserId());
+            } catch (EmptyResultDataAccessException e) {
+                throw new BizException(ErrorCode.PAPER_NOT_FOUND);
+            }
+
+            if (!"ready".equals(status)) {
+                throw new BizException(ErrorCode.PAPER_NOT_READY);
+            }
+        }
     }
 
     private void putIfPresent(Map<String, Object> req, String key, Object value) {
@@ -130,9 +186,9 @@ public class QaController {
         }
     }
 
-    private Map<?, ?> callAiService(Map<String, Object> req, long paperId) {
-        AiServiceClient.AiResponse r = aiServiceClient.post(
-            "/internal/qa/ask", req, qaTimeoutSeconds, "qa paperId=" + paperId);
+    private Map<?, ?> callAiService(Map<String, Object> req, Long paperId, List<Long> paperIds) {
+        String tag = paperIds != null ? "qa paperIds=" + paperIds : "qa paperId=" + paperId;
+        AiServiceClient.AiResponse r = aiServiceClient.post("/internal/qa/ask", req, qaTimeoutSeconds, tag);
 
         if (r.status() != 200) {
             throw new BizException(mapError(r.json(), r.status()));
@@ -142,7 +198,7 @@ public class QaController {
         }
         return r.json();
     }
-
+    
     private ErrorCode mapError(Map<?, ?> body, int status) {
         Object codeObj = body == null ? null : body.get("code");
         String code = codeObj == null ? "" : String.valueOf(codeObj);
