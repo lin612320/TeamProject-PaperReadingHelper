@@ -6,6 +6,7 @@ import { useSettings } from '../composables/useSettings'
 import { useAuth } from '../composables/useAuth'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import PomodoroTimer from '../components/PomodoroTimer.vue'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -1393,6 +1394,8 @@ onBeforeUnmount(() => {
             </div>
           </aside>
         </div>
+
+        <PomodoroTimer />
       </div>
     </div>
   </div>
@@ -1428,6 +1431,7 @@ onBeforeUnmount(() => {
 }
 
 .reader-frame {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
