@@ -102,6 +102,32 @@ def _row_to_chunk(row):
     }
 
 
+def _add_block_spans(cur, chunks):
+    """按冻结契约读取多框；旧库或没有可用坐标时保留单框回退。"""
+    if not chunks:
+        return chunks
+    cur.execute("select to_regclass('chunk_block')")
+    if cur.fetchone()[0] is None:
+        return chunks
+    by_id = {}
+    for chunk in chunks:
+        by_id.setdefault(chunk["chunk_id"], []).append(chunk)
+    cur.execute(
+        "select chunk_id, page, bbox_x0, bbox_y0, bbox_x1, bbox_y1, bbox_mode "
+        "from chunk_block where chunk_id = any(%s) order by chunk_id, block_index",
+        (list(by_id),),
+    )
+    for chunk_id, page, x0, y0, x1, y1, mode in cur.fetchall():
+        if any(value is None for value in (page, x0, y0, x1, y1)):
+            continue
+        for chunk in by_id[chunk_id]:
+            chunk.setdefault("spans", []).append({
+                "page": page, "bboxX0": x0, "bboxY0": y0,
+                "bboxX1": x1, "bboxY1": y1, "bboxMode": mode,
+            })
+    return chunks
+
+
 def search_chunks(paper_id, question, top_k=3):
     """把问题转向量，在该论文的 chunks 里取最相关的 top_k 段。"""
     try:
@@ -122,9 +148,8 @@ def search_chunks(paper_id, question, top_k=3):
                 "order by embedding <=> %s::vector limit %s",
                 (query_vector, paper_id, query_vector, top_k),
             )
-            rows = cur.fetchall()
-
-    return [_row_to_chunk(row) for row in rows]
+            chunks = [_row_to_chunk(row) for row in cur.fetchall()]
+            return _add_block_spans(cur, chunks)
 
 
 def is_overview_question(question):
@@ -164,6 +189,8 @@ def _fetch_anchor_chunks(paper_id, limit=OVERVIEW_ANCHOR_LIMIT):
             )
             abstract = [_row_to_chunk(row) for row in cur.fetchall()]
 
+            _add_block_spans(cur, first + abstract + last)
+
     return first, abstract, last
 
 
@@ -187,7 +214,8 @@ def _fetch_conclusion_chunks(paper_id, limit=OVERVIEW_CONCLUSION_LIMIT):
                 "order by chunk_index asc limit %s",
                 (paper_id, "%conclusion%", "%concluding remarks%", "%结论%", limit),
             )
-            return [_row_to_chunk(row) for row in cur.fetchall()]
+            chunks = [_row_to_chunk(row) for row in cur.fetchall()]
+            return _add_block_spans(cur, chunks)
 
 
 def search_overview_chunks(paper_id, question, top_k=OVERVIEW_TOP_K):
@@ -378,6 +406,8 @@ def _build_citations(chunks, max_citations):
             # 契约 1.3.0：引用所在 chunk 的页内阅读顺序，老数据可为 null
             "readingOrder": chunk.get("reading_order"),
         })
+        if chunk.get("spans"):
+            citations[-1]["spans"] = chunk["spans"]
         if len(citations) >= max_citations:
             break
     return citations

@@ -6,6 +6,10 @@ from app.db.connection import get_connection
 
 logger = logging.getLogger(__name__)
 
+
+class MissingChunkBlockTableError(RuntimeError):
+    """来源块不能保存：数据库尚未迁移到契约 1.4.0。"""
+
 def vector_to_string(vector):
     """把 1024 个浮点数转成 PostgreSQL 能识别的字符串。"""
     return "[" + ",".join(str(float(x)) for x in vector) + "]"
@@ -31,6 +35,11 @@ def save_chunks(paper_id, chunks, vectors):
     """
     if len(chunks) != len(vectors):
         raise ValueError("chunks 与 vectors 数量不一致")
+    has_blocks = any("blocks" in chunk for chunk in chunks)
+    if has_blocks and not all("blocks" in chunk for chunk in chunks):
+        raise ValueError("chunks 的 blocks 字段必须全部提供或全部省略")
+    if chunks and not has_blocks:
+        logger.warning("本次写入未提供 blocks，重解析将删除旧来源块；请调用 build_chunks(include_blocks=True)")
 
     rows = []
     modes = []
@@ -54,6 +63,16 @@ def save_chunks(paper_id, chunks, vectors):
 
     with get_connection() as conn:
         with conn.cursor() as cur:
+            if has_blocks:
+                cur.execute("select to_regclass('chunk_block')")
+                if cur.fetchone()[0] is None:
+                    raise MissingChunkBlockTableError(
+                        "缺少 chunk_block 表，无法保存来源块；请先应用 RC 1.4.0 数据库迁移"
+                    )
+            # Serialize concurrent reparses for the same paper until commit.
+            cur.execute("select id from papers where id = %s for update", (paper_id,))
+            if cur.fetchone() is None:
+                raise ValueError("论文不存在: " + str(paper_id))
             has_bbox_mode = _has_column(cur, "bbox_mode")
             has_reading_order = _has_column(cur, "reading_order")
 
@@ -102,6 +121,25 @@ def save_chunks(paper_id, chunks, vectors):
 
             # 契约要求：重复解析时先删旧数据
             cur.execute("delete from chunks where paper_id = %s", (paper_id,))
-            cur.executemany(sql, values)
+            if not has_blocks:
+                cur.executemany(sql, values)
+            else:
+                block_sql = (
+                    "insert into chunk_block (chunk_id, block_index, page, reading_order, "
+                    "bbox_x0, bbox_y0, bbox_x1, bbox_y1, bbox_mode) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                )
+                for chunk, value in zip(chunks, values):
+                    cur.execute(sql + " returning id", value)
+                    chunk_id = cur.fetchone()[0]
+                    block_values = [
+                        (chunk_id, block["block_index"], block["page"],
+                         block.get("reading_order"), block.get("bbox_x0"),
+                         block.get("bbox_y0"), block.get("bbox_x1"),
+                         block.get("bbox_y1"), block.get("bbox_mode"))
+                        for block in chunk["blocks"]
+                    ]
+                    if block_values:
+                        cur.executemany(block_sql, block_values)
 
     return len(rows)

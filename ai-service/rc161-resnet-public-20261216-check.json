@@ -1,0 +1,67 @@
+{
+  "paperId": 59,
+  "pageCount": 12,
+  "sourceBlocks": 523,
+  "chunkCount": 112,
+  "before": {
+    "chunks": 112,
+    "chunkFingerprint": "e6057659b1915a00f33416f6dc169aef",
+    "blockReferences": 659,
+    "blockFingerprint": "115084f5fa1db3a19ecc206a0d7140b3",
+    "pageBlockCounts": {
+      "7": 17,
+      "10": 15,
+      "11": 19
+    },
+    "crossPageChunks": [
+      {
+        "chunkIndex": 18,
+        "snippet": " addition, highway networks have not demonstrated accuracy gains with\nextremely increased depth (e.g., over 100 layers).",
+        "pages": [
+          2,
+          3
+        ],
+        "bboxX0": [
+          0.5046763700597426,
+          0.0818823521433313
+        ],
+        "bboxX1": [
+          0.8907108680874694,
+          0.4679168003057343
+        ]
+      }
+    ],
+    "orphans": 0
+  },
+  "after": {
+    "chunks": 112,
+    "chunkFingerprint": "e6057659b1915a00f33416f6dc169aef",
+    "blockReferences": 659,
+    "blockFingerprint": "115084f5fa1db3a19ecc206a0d7140b3",
+    "pageBlockCounts": {
+      "7": 17,
+      "10": 15,
+      "11": 19
+    },
+    "crossPageChunks": [
+      {
+        "chunkIndex": 18,
+        "snippet": " addition, highway networks have not demonstrated accuracy gains with\nextremely increased depth (e.g., over 100 layers).",
+        "pages": [
+          2,
+          3
+        ],
+        "bboxX0": [
+          0.5046763700597426,
+          0.0818823521433313
+        ],
+        "bboxX1": [
+          0.8907108680874694,
+          0.4679168003057343
+        ]
+      }
+    ],
+    "orphans": 0
+  },
+  "stable": true
+}

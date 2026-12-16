@@ -1,15 +1,17 @@
 """文本切片：把带页码和坐标的文字块合并成可入库的片段。
 
 规则：
-1. 按页切，永不跨页 —— 保证 page 准确
+1. 默认按页切；include_blocks=True 时可额外生成保守的跨页续句桥接块
 2. 页内按段落累积，单块不超过 700 字
-3. 相邻块重叠 100 字
-4. 每个 chunk 记录来源块的 bbox 并集，并标记 bbox_mode（#40）
+3. 相邻块重叠 100 字；跨页桥接块复用原页内内容
+4. 每个 chunk 记录来源块的 bbox；跨页时顶层 bbox 仅属于首页
 
 说明：
 - 本文件只负责“产出坐标”，不负责落库；落库在 db/chunks.py。
 - 切片文本必须与 #18 的旧实现逐字节一致，改这里要跑 check_bbox.py 的基线哈希。
 """
+
+import re
 
 TARGET_MAX = 700   # 单块正文上限（不含重叠）
 OVERLAP = 100      # 相邻块重叠的字数
@@ -682,11 +684,69 @@ def _clip_spans(spans, start, end, dest, overlap):
     return result
 
 
-def build_chunks(blocks, diagnostic=None):
+def _cross_page_bridge(left_blocks, right_blocks):
+    """只为证据充分的英文续句建立补充切片，不能判断时保持按页切片。"""
+    left_layout = build_page_layout(left_blocks)
+    right_layout = build_page_layout(right_blocks)
+    if left_layout["layout"] != right_layout["layout"]:
+        return None
+    if left_layout["layout"] not in ("single", "double"):
+        return None
+    is_double = left_layout["layout"] == "double"
+    left_ordered = _order_page_blocks(left_blocks, left_layout)
+    right_ordered = _order_page_blocks(right_blocks, right_layout)
+    # 数字页码不是正文；只剔除明确的短数字，避免跨过真实页脚误拼接。
+    while left_ordered and re.fullmatch(r"\d{1,4}", left_ordered[-1][0]["text"].strip()):
+        left_ordered.pop()
+    while right_ordered and re.fullmatch(r"\d{1,4}", right_ordered[0][0]["text"].strip()):
+        right_ordered.pop(0)
+    if not left_ordered or not right_ordered:
+        return None
+    left, left_order = left_ordered[-1]
+    right, right_order = right_ordered[0]
+    lb, rb = _block_bbox(left), _block_bbox(right)
+    if lb is None or rb is None or lb[3] < 0.78 or rb[1] > 0.22:
+        return None
+    # 页边位置与栏宽均吻合，且两端都像正文，而不是页码、图注或小标题。
+    if min(lb[2] - lb[0], rb[2] - rb[0]) < (0.30 if is_double else 0.45):
+        return None
+    if is_double:
+        # 双栏连续阅读在页间从前页右栏接到后页左栏；其他组合不猜测。
+        if not (lb[0] >= 0.45 and rb[2] <= 0.55):
+            return None
+    elif abs(lb[0] - rb[0]) > 0.08 or abs(lb[2] - rb[2]) > 0.08:
+        return None
+    lt, rt = left["text"].strip(), right["text"].strip()
+    if len(lt) < 80 or len(rt) < 80 or "\n\n" in lt or "\n\n" in rt:
+        return None
+    # PDF 脚注常以紧贴正文的数字开头，不能把它与下一页正文拼接。
+    if re.match(r"^\d{1,3}[A-Za-z]", lt):
+        return None
+    if not re.search(r"(?:[a-z0-9,]|[-‐‑])\s*$", lt) or not re.match(r"[a-z]", rt):
+        return None
+    if re.search(r"(?im)^\s*(?:references|bibliography|figure\s+\d|fig\.\s*\d|table\s+\d|\[\d+\])\b", lt + "\n" + rt):
+        return None
+    # 保留两个来源块的连续片段，空格处截断，避免拆词；原页内切片不变。
+    start = max(0, len(lt) - 340)
+    if start:
+        start = lt.find(" ", start)
+        if start < 0:
+            return None
+        start += 1
+    end = min(len(rt), 340)
+    if end < len(rt):
+        end = rt.rfind(" ", 0, end)
+        if end <= 0:
+            return None
+    return (left, left_order, lb, lt, start), (right, right_order, rb, rt, end)
+
+
+def build_chunks(blocks, diagnostic=None, include_blocks=False):
     """把文字块列表切成 chunk 列表。
 
     参数:
         blocks: extract_blocks() 返回的文字块列表
+        include_blocks: 同时保留每个 chunk 的来源 block；默认保持旧输出
 
     返回:
         chunks: 每个元素包含
@@ -842,6 +902,24 @@ def build_chunks(blocks, diagnostic=None):
                 "bbox_mode": bbox_mode,
                 "reading_order": reading_order,
             })
+            if include_blocks:
+                # 段落和 overlap 可多次来自同一块，按页内顺序去重。
+                chunk_blocks = []
+                seen_orders = set()
+                for _piece_text, piece_bbox, order in content_pieces:
+                    if order in seen_orders:
+                        continue
+                    seen_orders.add(order)
+                    chunk_blocks.append({
+                        "block_index": len(chunk_blocks), "page": page_no,
+                        "reading_order": order,
+                        "bbox_x0": piece_bbox[0] if piece_bbox is not None else None,
+                        "bbox_y0": piece_bbox[1] if piece_bbox is not None else None,
+                        "bbox_x1": piece_bbox[2] if piece_bbox is not None else None,
+                        "bbox_y1": piece_bbox[3] if piece_bbox is not None else None,
+                        "bbox_mode": "block" if piece_bbox is not None else None,
+                    })
+                chunks[-1]["blocks"] = chunk_blocks
             if diagnostic is not None:
                 spans = _diagnostic_spans(pieces, sources)
                 trace = []
@@ -859,5 +937,71 @@ def build_chunks(blocks, diagnostic=None):
 
             previous_tail = text[-OVERLAP:]
             previous_tail_pieces = _tail_pieces(pieces, OVERLAP)
+
+    # 来源块是多页引用的必要条件；旧调用与诊断基线继续逐页输出。
+    # 补充桥接块不替换原块，因此页内 overlap 和原有文本均保持不变。
+    if include_blocks:
+        in_references = False
+        page_numbers = sorted(pages)
+        for index, page_no in enumerate(page_numbers[:-1]):
+            if any(re.search(r"(?im)^\s*(?:\d+\s+)?(?:references|bibliography)\s*$", b["text"])
+                   for b in pages[page_no]):
+                in_references = True
+            next_page = page_numbers[index + 1]
+            if in_references or next_page != page_no + 1:
+                continue
+            if any(re.search(r"(?im)^\s*(?:\d+\s+)?(?:references|bibliography)\s*$", b["text"])
+                   for b in pages[next_page]):
+                continue
+            bridge = _cross_page_bridge(pages[page_no], pages[next_page])
+            if bridge is None:
+                continue
+            (left, lo, lb, lt, start), (right, ro, rb, rt, end) = bridge
+            first, second = lt[start:], rt[:end]
+            if first.endswith(("-", "‐", "‑")) and second[:1].islower():
+                first = first[:-1]
+                separator = ""
+                left_text_end = len(lt) - 1
+            else:
+                separator = " "
+                left_text_end = len(lt)
+            content = first + separator + second
+            chunk_blocks = []
+            for number, (page, order, bbox) in enumerate(((page_no, lo, lb), (next_page, ro, rb))):
+                chunk_blocks.append({"block_index": number, "page": page, "reading_order": order,
+                                     "bbox_x0": bbox[0], "bbox_y0": bbox[1],
+                                     "bbox_x1": bbox[2], "bbox_y1": bbox[3], "bbox_mode": "block"})
+            chunks.append({"chunk_index": chunk_index, "page": page_no, "content": content,
+                           "char_count": len(content), "bbox_x0": lb[0], "bbox_y0": lb[1],
+                           "bbox_x1": lb[2], "bbox_y1": lb[3], "bbox_mode": "block",
+                           "reading_order": lo, "blocks": chunk_blocks})
+            if diagnostic is not None:
+                spans = []
+                for block, order, bbox, text_start, text_end, dest in (
+                    (left, lo, lb, start, left_text_end, 0),
+                    (right, ro, rb, 0, end, len(first) + len(separator)),
+                ):
+                    number = block.get("order") if isinstance(block.get("order"), int) else order
+                    spans.append({"kind": "source", "block": number + 1, "paragraph": 1,
+                                  "paragraph_start": text_start, "paragraph_end": text_end,
+                                  "bbox": bbox, "reading_order": order, "page": block["page"],
+                                  "start": dest, "end": dest + text_end - text_start, "overlap": True})
+                if separator:
+                    spans.insert(1, {"kind": "separator", "start": len(first),
+                                     "end": len(first) + len(separator), "overlap": False})
+                diagnostic.append({"chunk_index": chunk_index, "spans": spans, "overlap_length": 0})
+            chunk_index += 1
+
+        # chunk_index 是全文阅读顺序，桥接块须排在下一页之前。
+        if diagnostic is not None:
+            by_index = {item["chunk_index"]: item for item in diagnostic}
+        chunks.sort(key=lambda chunk: (chunk["page"], chunk["chunk_index"]))
+        for index, chunk in enumerate(chunks):
+            old_index = chunk["chunk_index"]
+            chunk["chunk_index"] = index
+            if diagnostic is not None:
+                by_index[old_index]["chunk_index"] = index
+        if diagnostic is not None:
+            diagnostic.sort(key=lambda item: item["chunk_index"])
 
     return chunks
