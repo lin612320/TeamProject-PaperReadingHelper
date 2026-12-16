@@ -87,3 +87,23 @@ CREATE TABLE IF NOT EXISTS chunk_block (
 );
 
 CREATE INDEX IF NOT EXISTS idx_chunk_block_chunk ON chunk_block (chunk_id, block_index);
+
+-- 9) weekly_report（1.4.3 补建：1.4.0 只写了 /api/weekly 接口，漏了表；#154 周报接口的落库载体）
+--    幂等：CREATE TABLE IF NOT EXISTS；UNIQUE (user_id, week_start) 是「同一周只生成一份」的兜底。
+CREATE TABLE IF NOT EXISTS weekly_report (
+    id                BIGSERIAL    PRIMARY KEY,
+    user_id           BIGINT       NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    week_start        DATE         NOT NULL,
+    stats             JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    compare           JSONB,
+    summary           TEXT         NOT NULL DEFAULT '',
+    empty             BOOLEAN      NOT NULL DEFAULT false,
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    UNIQUE (user_id, week_start)
+);
+
+COMMENT ON TABLE  weekly_report            IS '学习周报（1.4.3 补建）；每周日 22:00 定时生成 + 读取时幂等补生成；零记录周也生成 empty=true';
+COMMENT ON COLUMN weekly_report.week_start IS '自然周周一日期（Asia/Shanghai）；同一 user_id 下唯一';
+COMMENT ON COLUMN weekly_report.stats      IS 'JSONB：{papers,pages,durationMs,qaCount,explainCount,keywords[]}，口径见 01 契约 WeekReportStats';
+COMMENT ON COLUMN weekly_report.compare    IS 'JSONB：与上一周同指标百分比变化 {papers,pages,durationMs}；上周无数据为空';
+COMMENT ON COLUMN weekly_report.empty      IS '零记录周仍生成，true；正文固定「本周没有学习记录」';

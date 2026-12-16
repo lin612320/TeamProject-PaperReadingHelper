@@ -12,6 +12,7 @@
          · chunks.reading_order → 就地 ALTER（否则双栏阅读顺序永远不落库，且不报错）
          · RC 四表 + papers.kb_id → migrate-rc-1.4.0.sql
          · chunk_block 子表    → migrate-rc-1.4.0.sql 第 8 节（契约 1.4.0 新增，#161 用）
+         · weekly_report 表    → migrate-rc-1.4.0.sql 第 9 节（契约 1.4.3 补建，#154 周报落库用）
       5. 自检：8081 → backend 链路、端口收敛、对外探活
 
 .EXAMPLE
@@ -231,20 +232,21 @@ if ("$hasOrder".Trim() -ne '0') {
     } else { Err '补列失败，请手动检查'; exit 1 }
 }
 
-# ---------------------------------------------------------------- 6c. 自检：RC 四张表（#111 地基）
-# 2026-12-16 补：同一段迁移里还有 chunk_block（契约 1.4.0 冻结时新增、#161 用），
-# 以及 papers.kb_id 列；只查四表会漏掉这两项（「代码在、库里没有」的老坑）。
-$rcQ = "select to_regclass('public.knowledge_base') is not null and to_regclass('public.reading_event') is not null and to_regclass('public.qa_record') is not null and to_regclass('public.explain_record') is not null and to_regclass('public.chunk_block') is not null and exists (select 1 from information_schema.columns where table_name='papers' and column_name='kb_id');"
-Step '自检 RC 四表 + papers.kb_id + chunk_block（RC 地基）'
+# ---------------------------------------------------------------- 6c. 自检：RC 结构（#111 地基）
+# 2026-12-16 补：同一段迁移里还有 chunk_block（契约 1.4.0 冻结时新增、#161 用）、
+# papers.kb_id 列和 weekly_report（1.4.3 补建，/api/weekly 落库用）；
+# 只查四表会漏掉这几项（「代码在、库里没有」的老坑）。
+$rcQ = "select to_regclass('public.knowledge_base') is not null and to_regclass('public.reading_event') is not null and to_regclass('public.qa_record') is not null and to_regclass('public.explain_record') is not null and to_regclass('public.chunk_block') is not null and to_regclass('public.weekly_report') is not null and exists (select 1 from information_schema.columns where table_name='papers' and column_name='kb_id');"
+Step '自检 RC 结构（四表 + papers.kb_id + chunk_block + weekly_report）'
 $rc = (docker compose exec -T postgres psql -U papermind -d papermind -tAc $rcQ 2>$null)
 if ($rc -match 't') {
-    Ok 'RC 四表 + papers.kb_id + chunk_block 已在，跳过迁移'
+    Ok 'RC 结构已在（四表 + kb_id + chunk_block + weekly_report），跳过迁移'
 } else {
-    Warn 'RC 结构不完整（四表 / papers.kb_id / chunk_block）→ 补跑幂等迁移 scripts\migrate-rc-1.4.0.sql'
+    Warn 'RC 结构不完整（四表 / papers.kb_id / chunk_block / weekly_report）→ 补跑幂等迁移 scripts\migrate-rc-1.4.0.sql'
     Get-Content (Join-Path $Repo 'scripts\migrate-rc-1.4.0.sql') -Raw -Encoding UTF8 |
         docker compose exec -T postgres psql -U papermind -d papermind
     $rc = (docker compose exec -T postgres psql -U papermind -d papermind -tAc $rcQ 2>$null)
-    if ($rc -match 't') { Ok '迁移完成，RC 四表 + papers.kb_id + chunk_block 已建' } else { Err '迁移失败，请手动检查'; exit 1 }
+    if ($rc -match 't') { Ok '迁移完成，RC 结构已建（含 weekly_report）' } else { Err '迁移失败，请手动检查'; exit 1 }
 }
 
 # ---------------------------------------------------------------- 7. 安全自检：端口收敛
