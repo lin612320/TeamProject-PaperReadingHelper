@@ -119,7 +119,7 @@ export const learningRecords = {
   calendar: (from, to) => request(`/api/stats/calendar?from=${from}&to=${to}`),
   day: date => request(`/api/stats/day?date=${date}`),
   weekly: () => request('/api/weekly?limit=52'),
-  report: id => request(`/api/weekly/${encodeURIComponent(id)}`),
+  report: id => request(`/api/weekly/${encodeURIComponent(id)}`),}
 // #156 阅读心跳：离开某页时上报该页停留时长 { paperId, page, durationMs }。
 // 契约 1.4.0：失败静默重试一次，不弹错、不打断阅读。
 // 所以本函数 fire-and-forget：断网 / 5xx 重试一次，其余（400/401/404）一律吞掉，
