@@ -1,9 +1,23 @@
 openapi: 3.0.3
 info:
   title: PaperMind API
-  version: 1.4.1-frozen
+  version: 1.4.3-frozen
   description: |
     PaperMind 论文阅读助手接口契约（**1.3.5 于 2026-12-01 冻结：补 total 语义、papers 字段按实现校正、检索超时改 30 秒**；1.3.4 于 2026-11-27 冻结：explain 后端上限降到 12 秒、前端 15 秒**；1.3.3 于 2026-11-27 冻结：超时文案 30s→25s；1.3.2 于 2026-11-24 冻结：新增 5001 DATABASE_ERROR；1.3.1 于 2026-11-20 冻结：修正 bboxMode 语义；1.3.0 于 2026-11-17 由 P1 拍板冻结；沿用 1.0.0 的做法——先冻结、在例会向全员通报，**不等回执**。1.0.0 于 2026-10-24、1.1.0 于 2026-11-08、1.2.0 于 2026-11-10 冻结，变更须经 P1 并升版本号）。
+
+    **1.4.3 于 2026-12-16 冻结（补 `weekly_report` 存储表，P1 拍板）**——接口与字段零改动，只补 1.4.0 漏写的存储层：
+
+    1. `docs/契约/03-数据库表结构.sql` 新增表 9 `weekly_report`（`user_id` + `week_start` 唯一，`stats`/`compare` JSONB、`summary` TEXT、`empty` BOOLEAN）
+    2. `scripts/migrate-rc-1.4.0.sql` 追加第 9 节 `CREATE TABLE IF NOT EXISTS weekly_report`（幂等，已在库可重复执行）
+    3. `/api/weekly`、`/api/weekly/{id}`、`WeekReport` 结构与 1.4.0 逐字一致；周报落库位置即 `weekly_report`（见 `x-conventions.stats.weekly_storage`）
+
+    **1.4.2 于 2026-12-16 冻结（检索修复 + 年份/条数筛选，P1 拍板）**——只动 `GET /api/search`：
+
+    1. **新增可选 `year`**（四位年份，精确到年；不传 = 不限年份）；`size` 由前端按 10 的步长给 10–50（默认 10，后端上限仍 50）
+    2. **双源 `total` 语义改为方案 A**：新增 `totals: {arxiv, openalex}` 分源报告命中总数（未查询或该源失败为 null）；
+       双源时 `total` 返回 **null**，不再把「候选池大小」当 total（原 bug：双源约 40 条 与单源数字对不上）
+    3. 前端展示：单源「约 N 条 · 显示前 M 条」；双源「arXiv 约 X 条 · OpenAlex 约 Y 条 · 本次显示前 M 条」
+    4. 缓存 key 增加 `year`，同一关键词不同年份/条数互不串结果
 
     **1.4.1 于 2026-12-15 冻结（删库语义调整，P1 拍板）**——只改 `DELETE /api/kb/{kbId}` 一条语义：
     **不再要求「仅空库可删」**；删库时库内文献一律移入「未分类」（`papers.kb_id` 置 NULL，与历史数据同口径）。
@@ -396,9 +410,20 @@ paths:
         - name: size
           in: query
           schema: { type: integer, default: 10, minimum: 1, maximum: 50 }
+          description: （1.4.2）前端按 10 的步长给 10–50，默认 10；后端上限 50
+        - name: year
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1900, maximum: 2100 }
+          description: |
+            （1.4.2 新增）按发表年份精确筛选（四位年份，如 2023；不传 = 不限年份）。
+            通过查询条件下推到源：arXiv 用 `submittedDate` 区间、OpenAlex 用 `filter=publication_year`。
+            非法年份（<1900、>2100 或非整数）→ 1001
       responses:
         "200":
-          description: 检索结果；降级时 degraded=true，命中缓存时 cached=true
+          description: |
+            检索结果；降级时 degraded=true，命中缓存时 cached=true。
+            1.4.2 起：单源 `total` = 该源命中总数；双源 `total` = null，分源命中数看 `totals`。
           content:
             application/json:
               schema:
@@ -975,16 +1000,24 @@ components:
               properties:
                 total:
                   type: integer
+                  nullable: true
                   description: |
-                    **`total` 的语义（1.3.5 明确，BUG-032）**：
+                    **`total` 的语义（1.4.2 改为方案 A）**：
 
-                    - **单源查询**（`source=arxiv` 或 `source=openalex`）：该源报告的**命中总数**，
-                      可用于展示「约 N 条结果」
-                    - **双源合并**（`source=all`，或未指定时并发两源）：**合并后的候选集大小**，
-                      上限由 `size` 决定。两源的命中口径不可比（arXiv 是全库命中、OpenAlex 是相关度命中），
-                      因此**不做加总**
-                    - 结论：**`total` 不保证是全量命中数**。前端不得用它计算精确页数，
-                      展示时统一写「约 N 条」；是否有下一页以「本次返回条数是否等于 `size`」判断
+                    - **单源查询**（`source=arxiv` 或 `source=openalex`）：该源报告的**命中总数**，展示「约 N 条」
+                    - **双源合并**（`source=all`）：**返回 null**（不使用它）；分源命中数看 `totals`。
+                      1.3.5 曾把它定义为「合并后的候选池大小」，导致双源显示「约 40 条」、与单源的源命中数对不上——原 bug 已废
+                    - 前端不得用 `total` 计算精确页数；是否有下一页以「本次返回条数是否等于 `size`」判断
+                totals:
+                  type: object
+                  description: |
+                    （1.4.2 新增，方案 A）每个源各自上报的命中总数，**不做加总**：
+                    前端双源时展示「arXiv 约 X 条 · OpenAlex 约 Y 条 · 本次显示前 M 条」。
+                    未查询的源、或该源失败时为 null。
+                  nullable: true
+                  properties:
+                    arxiv: { type: integer, nullable: true }
+                    openalex: { type: integer, nullable: true }
                 degraded:
                   type: boolean
                   description: 外部数据源不可达或超时，返回的是部分结果或缓存（1.1.0 新增）
@@ -1630,6 +1663,8 @@ x-conventions:
     frozen_at_1_3_1: 2026-11-20
     frozen_at_1_4_0: 2026-12-14
     frozen_at_1_4_1: 2026-12-15
+    frozen_at_1_4_2: 2026-12-16
+    frozen_at_1_4_3: 2026-12-16
     review_gate: 2026-10-24 由 P1 林子航裁定提前冻结（未经集体评审，D1 站会向全员通报）
     review_gate_1_3_0: |
       2026-11-17 由 P1 拍板冻结，沿用 1.0.0 的先例：**先冻结、11-19 例会向全员通报，不等回执**。
@@ -1810,6 +1845,42 @@ x-conventions:
           5. 版本说明：改的是语义不是字段，按 change_policy 本应 major 2.0.0；但 RC 是最后一轮、
              且 1.4.x 未对外发布，P1 裁定以 **1.4.1-frozen** 记录，避免 1.4.0 刚冻结两天就跳大版本
 
+      - version: 1.4.2-frozen
+        date: 2026-12-16
+        status: frozen（P1 拍板）
+        issue: 检索源 bug + 条数/年份筛选（新增单待挂）
+        note: |
+          **只动 `GET /api/search`**：
+
+          1. 新增可选 `year`（四位年份，精确到年；不传 = 不限年份）；`size` 前端按 10 的步长给 10–50（默认 10，上限 50）
+          2. **双源 `total` 语义改方案 A**：新增 `totals: {arxiv, openalex}`（未查询 / 该源失败为 null），
+             双源 `total` 返回 **null**；单源 `total` 仍为该源命中总数（同 1.3.5）。
+             起因：1.3.5 把双源 total 定义成「候选池大小」，前端显示「约 40 条」，与单源的源命中数对不上
+          3. 前端展示：单源「约 N 条 · 显示前 M 条」；双源「arXiv 约 X 条 · OpenAlex 约 Y 条 · 本次显示前 M 条」
+          4. 后端缓存 key 增加 `year`：同一关键词不同年份 / 不同条数互不串结果
+          5. 实现分工：后端 `SearchController` / `ArxivClient` / `OpenAlexClient`（P4）；
+             前端 `SearchView` / `api/papers.js`（P3）；契约与口径 P1；用例 P7
+
+      - version: 1.4.3-frozen
+        date: 2026-12-16
+        status: frozen（P1 拍板）
+        issue: 补建 weekly_report 存储表（1.4.0 漏写）
+        note: |
+          **接口零改动，只补存储层**：
+
+          1. 起因：1.4.0 写了 `/api/weekly`、`/api/weekly/{id}` 与 `WeekReport` 结构，
+             但 1.4.0 的 8 张表里没有周报存储表，`#154` 周报实现无表可落
+          2. 新增表 9 `weekly_report`（`docs/契约/03-数据库表结构.sql`）：
+             `id BIGSERIAL`、`user_id BIGINT REFERENCES users(id) ON DELETE CASCADE`、
+             `week_start DATE`、`stats JSONB NOT NULL DEFAULT '{}'`、`compare JSONB`、
+             `summary TEXT NOT NULL DEFAULT ''`、`empty BOOLEAN NOT NULL DEFAULT false`、
+             `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`，`UNIQUE (user_id, week_start)`
+          3. 迁移：`scripts/migrate-rc-1.4.0.sql` 追加第 9 节 `CREATE TABLE IF NOT EXISTS weekly_report` + 注释，
+             幂等；`scripts/start-papermind.ps1` 自检 `$rcQ` 增加 `weekly_report` 存在性判断
+          4. 语义：接口返回字段、生成时机（周日 22:00 + 读时幂等补生成）、`empty=true` 文案全部沿用 1.4.0，
+             不新增错误码、不改任何已有接口
+          5. 分工：表结构与迁移 P6；`#154` 周报接口（P4）按本表落库；`#159` 周报页（P2）不动；用例 P7
+
   # ↓↓↓ 1.3.0 新增：三条全队约定（#51 #52 #53） ↓↓↓
   auth:
     header: "Authorization: Bearer <token>"
@@ -1902,6 +1973,7 @@ x-conventions:
     week_definition: 自然周（周一 00:00:00 至周日 23:59:59，Asia/Shanghai）
     weekly_schedule: 每周日 22:00 生成上一周
     weekly_lazy: 读取 /api/weekly 时若「上一周」缺报告则幂等补生成一次（演示与 #159 验收必需）
+    weekly_storage: 表 weekly_report（03-数据库表结构.sql 表 9，1.4.3 补建；UNIQUE (user_id, week_start) 兜底幂等）
     weekly_idempotent: 同一 user_id + week_start 只生成一份（UNIQUE 兜底）
     weekly_empty: 零记录周同样生成，empty=true，正文固定「本周没有学习记录」
     weekly_papers_rule: stats.papers 只统计当周累计停留 ≥60 秒的论文
