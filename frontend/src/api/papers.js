@@ -97,11 +97,11 @@ export function getParseFailureInfo(parseError) {
 }
 
 // 统一处理后端返回结果
-async function request(url) {
+async function request(url, signal) {
   let response
   let result
   try {
-    response = await fetch(`${API_BASE}${url}`, { headers: authHeaders() })
+    response = await fetch(`${API_BASE}${url}`, { headers: authHeaders(), signal })
     result = await response.json().catch(() => null)
   } catch (error) {
     throw formatApiError(error)
@@ -115,6 +115,11 @@ async function request(url) {
   return result.data
 }
 
+export const learningRecords = {
+  calendar: (from, to) => request(`/api/stats/calendar?from=${from}&to=${to}`),
+  day: date => request(`/api/stats/day?date=${date}`),
+  weekly: () => request('/api/weekly?limit=52'),
+  report: id => request(`/api/weekly/${encodeURIComponent(id)}`),}
 // #156 阅读心跳：离开某页时上报该页停留时长 { paperId, page, durationMs }。
 // 契约 1.4.0：失败静默重试一次，不弹错、不打断阅读。
 // 所以本函数 fire-and-forget：断网 / 5xx 重试一次，其余（400/401/404）一律吞掉，
@@ -174,6 +179,11 @@ export async function getPapers(page = 1, size = 20) {
 // 获取单篇文献详情，用于查询解析状态
 export async function getPaper(paperId) {
   return request(`/api/papers/${encodeURIComponent(paperId)}`)
+}
+
+export async function getPaperPages(paperId) {
+  const data = await request(`/api/papers/${encodeURIComponent(paperId)}/pages`, AbortSignal.timeout(3000))
+  return data?.items ?? []
 }
 
 // 上传 PDF 文献（支持上传进度回调）
