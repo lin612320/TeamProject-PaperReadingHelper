@@ -1,0 +1,586 @@
+{
+  "label": "before",
+  "createdAt": "2026-12-15T11:44:15.611382+00:00",
+  "cases": [
+    {
+      "id": "O01",
+      "paperId": 1,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "这篇论文提出了一种名为Transformer的新型简单网络架构，旨在解决当时主流序列转换模型依赖复杂循环或卷积神经网络、训练耗时且并行化受限的问题。其主要贡献是提出完全基于注意力机制、摒弃循环和卷积的Transformer架构，并在两个机器翻译任务上进行实验，结果显示该模型在质量上更优、更易并行化且训练时间显著减少，在WMT 2014英德翻译任务上达到28.4 BLEU，超过现有最佳结果；此外，论文还展示了编码器自注意力中多个注意力头学到了与句子结构相关的不同任务行为。",
+      "citations": [
+        {
+          "page": 12,
+          "snippet": "[40] Muhua Zhu, Yue Zhang, Wenliang Chen, Min Zhang, and Jingbo Zhu.",
+          "chunkId": 76,
+          "bboxX0": 0.176471,
+          "bboxY0": 0.839407,
+          "bboxX1": 0.823534,
+          "bboxY1": 0.909407,
+          "bboxMode": "precise",
+          "readingOrder": 30
+        },
+        {
+          "page": 12,
+          "snippet": "[25] Mitchell P Marcus, Mary Ann Marcinkiewicz, and Beatrice Santorini.",
+          "chunkId": 71,
+          "bboxX0": 0.176471,
+          "bboxY0": 0.093949,
+          "bboxX1": 0.825564,
+          "bboxY1": 0.250575,
+          "bboxMode": "precise",
+          "readingOrder": 0
+        },
+        {
+          "page": 11,
+          "snippet": "[13] Sepp Hochreiter and Jürgen Schmidhuber. Long short-term memory.",
+          "chunkId": 68,
+          "bboxX0": 0.176471,
+          "bboxY0": 0.392849,
+          "bboxX1": 0.825564,
+          "bboxY1": 0.588153,
+          "bboxMode": "precise",
+          "readingOrder": 13
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 1202,
+      "tokenUsage": {
+        "prompt": 1527,
+        "completion": 123,
+        "total": 1650,
+        "costCny": 0.001773
+      }
+    },
+    {
+      "id": "O02",
+      "paperId": 2,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "本文提出Adaptive-RAG自适应问答框架，旨在解决现有检索增强大语言模型方法对简单查询产生不必要计算开销、对复杂多步查询处理不足，且用户请求并非只属于简单或复杂单一类别的问题；其核心方法是根据问题复杂度动态选择最合适的检索增强策略，并在FLAN-T5-XL、FLAN-T5-XXL和GPT-3.5模型上按数据集进行实验，结果表明Adaptive-RAG能持续平衡效率与准确性，且GPT-3.5在复杂多跳查询上借助Adaptive-RAG可显著提升效果。",
+      "citations": [
+        {
+          "page": 10,
+          "snippet": "Freitag, Xavier\nGarcia, Sebastian Gehrmann, Lucas Gonzalez, and\net al. 2023. Palm 2 technical report. arXiv preprint\narXiv:2305.10403.",
+          "chunkId": 171,
+          "bboxX0": 0.514286,
+          "bboxY0": 0.088155,
+          "bboxX1": 0.88388,
+          "bboxY1": 0.239018,
+          "bboxMode": "precise",
+          "readingOrder": 6
+        },
+        {
+          "page": 13,
+          "snippet": "77.\nAssociation for Computational Linguistics.",
+          "chunkId": 198,
+          "bboxX0": 0.119047,
+          "bboxY0": 0.330718,
+          "bboxX1": 0.48865,
+          "bboxY1": 0.660995,
+          "bboxMode": "block",
+          "readingOrder": 4
+        },
+        {
+          "page": 12,
+          "snippet": "Roberto de Alencar Lotufo, and Rodrigo Frassetto\nNogueira. 2023. Visconde: Multi-document QA with\nGPT-3 and neural reranking.",
+          "chunkId": 187,
+          "bboxX0": 0.119047,
+          "bboxY0": 0.101221,
+          "bboxX1": 0.48865,
+          "bboxY1": 0.407817,
+          "bboxMode": "precise",
+          "readingOrder": 1
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 884,
+      "tokenUsage": {
+        "prompt": 1593,
+        "completion": 125,
+        "total": 1718,
+        "costCny": 0.001843
+      }
+    },
+    {
+      "id": "O03",
+      "paperId": 3,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "本文提出面向检索增强大语言模型的“重写-检索-阅读”（Rewrite-Retrieve-Read）新框架，以替代以往的“检索-阅读”流程，关注搜索查询本身的适配，因为输入文本与检索所需知识之间存在不可避免的差距；具体做法是先提示大语言模型生成查询，再用网络搜索引擎检索上下文，并进一步提出通过可训练的小模型来对齐语言模型与搜索引擎等无训练参数的工具；文中还讨论了网络检索上下文可能不一致、冗余和有害等问题，但所给片段未包含具体使用的数据集、实验设置及结论。",
+      "citations": [
+        {
+          "page": 10,
+          "snippet": "Zou, Mantas Mazeika, Dawn Song, and Jacob Stein-\nhardt. 2021. Measuring massive multitask language\nunderstanding. Proceedings of the International Con-\nference on Learning Representations (ICLR).",
+          "chunkId": 289,
+          "bboxX0": 0.119047,
+          "bboxY0": 0.218319,
+          "bboxX1": 0.488646,
+          "bboxY1": 0.502808,
+          "bboxMode": "precise",
+          "readingOrder": 2
+        },
+        {
+          "page": 11,
+          "snippet": "arXiv preprint\narXiv:1707.06347.",
+          "chunkId": 303,
+          "bboxX0": 0.514286,
+          "bboxY0": 0.353244,
+          "bboxX1": 0.883736,
+          "bboxY1": 0.552209,
+          "bboxMode": "precise",
+          "readingOrder": 27
+        },
+        {
+          "page": 11,
+          "snippet": "Paul Röttger and Janet Pierrehumbert. 2021.",
+          "chunkId": 301,
+          "bboxX0": 0.119047,
+          "bboxY0": 0.727575,
+          "bboxX1": 0.48864,
+          "bboxY1": 0.918684,
+          "bboxMode": "precise",
+          "readingOrder": 17
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 1107,
+      "tokenUsage": {
+        "prompt": 1334,
+        "completion": 119,
+        "total": 1453,
+        "costCny": 0.001572
+      }
+    },
+    {
+      "id": "O04",
+      "paperId": 4,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "本文提出实时端到端目标检测器RT-DETR，旨在解决YOLO系列因NMS影响速度与精度、而DETR计算成本高难以实用的问题；论文称其为首个实时端到端目标检测器，并分两步构建RT-DETR；实验在COCO val2017上选取样本进行可视化，展示其在复杂场景（小目标、密集目标）及运动模糊、旋转、遮挡等困难条件下的检测表现；结论是这些预测结果证实了RT-DETR优异的检测性能。",
+      "citations": [
+        {
+          "page": 9,
+          "snippet": "Deep residual learning for image recognition. In Proceedings\nof the IEEE/CVF Conference on Computer Vision and Pattern\nRecognition, pages 770–778, 2016.",
+          "chunkId": 389,
+          "bboxX0": 0.081882,
+          "bboxY0": 0.747755,
+          "bboxX1": 0.470471,
+          "bboxY1": 0.90049,
+          "bboxMode": "precise",
+          "readingOrder": 12
+        },
+        {
+          "page": 9,
+          "snippet": "Zewu Wu, Qiwen Liu, Shilei Wen, Jizhou Huang, Xiaoguang\nHu, Dianhai Yu, Errui Ding, and Yanjun Ma.",
+          "chunkId": 387,
+          "bboxX0": 0.089208,
+          "bboxY0": 0.412099,
+          "bboxX1": 0.470483,
+          "bboxY1": 0.633525,
+          "bboxMode": "precise",
+          "readingOrder": 7
+        },
+        {
+          "page": 10,
+          "snippet": "Liao. Yolov7: Trainable bag-of-freebies sets new state-of-\nthe-art for real-time object detectors.",
+          "chunkId": 399,
+          "bboxX0": 0.081882,
+          "bboxY0": 0.704706,
+          "bboxX1": 0.470476,
+          "bboxY1": 0.90049,
+          "bboxMode": "precise",
+          "readingOrder": 10
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 986,
+      "tokenUsage": {
+        "prompt": 1548,
+        "completion": 112,
+        "total": 1660,
+        "costCny": 0.001772
+      }
+    },
+    {
+      "id": "O05",
+      "paperId": 5,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "本文提出一种融合空间域与频率域特征的多模态深度融合网络HUENet，用于识别山地丘陵地区的山坡城市扩张（HUE），以应对HUE斑块破碎、规模小及土地覆盖混淆严重导致的识别难题；关键词涉及遥感夜间灯光、CCDC和中国，但所给片段未包含具体数据、实验与结论内容。",
+      "citations": [
+        {
+          "page": 18,
+          "snippet": "We want to express our respects and gratitude to the anonymous reviewers and editors for their valuable \ncomments on improving the quality of the paper.",
+          "chunkId": 521,
+          "bboxX0": 0.120952,
+          "bboxY0": 0.034342,
+          "bboxX1": 0.882609,
+          "bboxY1": 0.360036,
+          "bboxMode": "block",
+          "readingOrder": 0
+        },
+        {
+          "page": 1,
+          "snippet": "© 2025 The Author(s). Published by Informa\nUK Limited, trading as Taylor & Francis\nGroup.",
+          "chunkId": 422,
+          "bboxX0": 0.153077,
+          "bboxY0": 0.048704,
+          "bboxX1": 0.840207,
+          "bboxY1": 0.565357,
+          "bboxMode": "precise",
+          "readingOrder": 0
+        },
+        {
+          "page": 1,
+          "snippet": "Published online: 23 Dec 2025.",
+          "chunkId": 423,
+          "bboxX0": 0.207782,
+          "bboxY0": 0.448132,
+          "bboxX1": 0.753085,
+          "bboxY1": 0.94882,
+          "bboxMode": "precise",
+          "readingOrder": 6
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 955,
+      "tokenUsage": {
+        "prompt": 1477,
+        "completion": 73,
+        "total": 1550,
+        "costCny": 0.001623
+      }
+    },
+    {
+      "id": "O06",
+      "paperId": 6,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "本文提出一种新的语言表示模型BERT（Bidirectional Encoder Representations from Transformers），旨在通过在所有层中同时利用左右上下文，从无标注文本中预训练深度双向表示，以解决以往语言表示模型仅单向建模上下文的问题；其贡献在于预训练的BERT模型只需增加一个输出层进行微调，即可在问答、语言推断等广泛任务上构建最先进模型，而无需大量任务特定的架构修改；文中通过消融实验比较了MLM预训练中不同掩码策略（MASK、SAME、RND，BERT采用80%、10%、10%）在微调与基于特征方法（拼接BERT最后4层）下的表现；结论是微调对不同掩码策略出人意料地稳健，但仅使用MASK策略在将基于特征的方法应用于NER时存在问题，且仅使用RND策略的表现也远差于本文策略。",
+      "citations": [
+        {
+          "page": 11,
+          "snippet": "Conference on Machine Learning, pages\n1188–1196.",
+          "chunkId": 629,
+          "bboxX0": 0.120952,
+          "bboxY0": 0.227896,
+          "bboxX1": 0.487624,
+          "bboxY1": 0.509439,
+          "bboxMode": "precise",
+          "readingOrder": 5
+        },
+        {
+          "page": 11,
+          "snippet": "2018b.\nDissecting contextual\nword embeddings: Architecture and representation.\nIn Proceedings of the 2018 Conference on Empiri-\ncal Methods in Natural Language Processing, pages\n1499–1509.",
+          "chunkId": 632,
+          "bboxX0": 0.516191,
+          "bboxY0": 0.078646,
+          "bboxX1": 0.882862,
+          "bboxY1": 0.317293,
+          "bboxMode": "precise",
+          "readingOrder": 25
+        },
+        {
+          "page": 10,
+          "snippet": ". Association for Computational Lin-\nguistics.",
+          "chunkId": 623,
+          "bboxX0": 0.120952,
+          "bboxY0": 0.641956,
+          "bboxX1": 0.487624,
+          "bboxY1": 0.909113,
+          "bboxMode": "precise",
+          "readingOrder": 15
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 1366,
+      "tokenUsage": {
+        "prompt": 1511,
+        "completion": 185,
+        "total": 1696,
+        "costCny": 0.001881
+      }
+    },
+    {
+      "id": "O07",
+      "paperId": 1,
+      "question": "这篇论文主要解决什么问题？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "这篇论文的主题是提出一种新的序列转导网络架构Transformer，用以解决当时主流序列转导模型依赖复杂循环或卷积神经网络、包含编码器和解码器的问题；其主要贡献是提出完全基于注意力机制、摒弃循环和卷积的Transformer架构，实验表明该模型在质量上更优、更易并行且训练时间显著减少；使用的数据或实验包括两个机器翻译任务（在WMT 2014英德翻译任务上达到28.4 BLEU，超过现有最佳结果）以及英语成分句法分析等实验；结论是注意力机制模型表现优异，作者计划将其扩展到文本以外的输入输出模态，并研究局部受限注意力机制以高效处理图像、音频和视频等大规模输入输出。",
+      "citations": [
+        {
+          "page": 12,
+          "snippet": "[40] Muhua Zhu, Yue Zhang, Wenliang Chen, Min Zhang, and Jingbo Zhu.",
+          "chunkId": 76,
+          "bboxX0": 0.176471,
+          "bboxY0": 0.839407,
+          "bboxX1": 0.823534,
+          "bboxY1": 0.909407,
+          "bboxMode": "precise",
+          "readingOrder": 30
+        },
+        {
+          "page": 10,
+          "snippet": "In the former task our best\nmodel outperforms even all previously reported ensembles.",
+          "chunkId": 64,
+          "bboxX0": 0.175706,
+          "bboxY0": 0.539442,
+          "bboxX1": 0.826157,
+          "bboxY1": 0.768066,
+          "bboxMode": "precise",
+          "readingOrder": 7
+        },
+        {
+          "page": 1,
+          "snippet": "The dominant sequence transduction models are based on complex recurrent or\nconvolutional neural networks that include an encoder and a decoder.",
+          "chunkId": 6,
+          "bboxX0": 0.017876,
+          "bboxY0": 0.270101,
+          "bboxX1": 0.767626,
+          "bboxY1": 0.727398,
+          "bboxMode": "precise",
+          "readingOrder": 12
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 1640,
+      "tokenUsage": {
+        "prompt": 1334,
+        "completion": 152,
+        "total": 1486,
+        "costCny": 0.001638
+      }
+    },
+    {
+      "id": "O08",
+      "paperId": 2,
+      "question": "概括这篇论文的主要贡献。",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "本文提出自适应问答框架Adaptive-RAG，针对现有检索增强大语言模型方法对简单查询产生不必要计算开销、对复杂多步查询处理不足且未考虑查询复杂度多样性的问题，动态选择最合适的检索增强策略；实验在FLAN-T5-XL、FLAN-T5-XXL和GPT-3.5模型及单跳、多跳数据集上进行，结果表明该方法在效率与准确性之间持续取得平衡，尤其能显著提升GPT-3.5处理复杂多跳查询的效果。",
+      "citations": [
+        {
+          "page": 10,
+          "snippet": "This work was supported by Institute for Informa-\ntion and communications Technology Promotion\n(IITP) grant funded by the Korea government (No.",
+          "chunkId": 168,
+          "bboxX0": 0.118387,
+          "bboxY0": 0.112216,
+          "bboxX1": 0.488926,
+          "bboxY1": 0.640661,
+          "bboxMode": "precise",
+          "readingOrder": 1
+        },
+        {
+          "page": 7,
+          "snippet": "In this section, we show the overall experimental\nresults and offer in-depth analyses of our method.",
+          "chunkId": 144,
+          "bboxX0": 0.119047,
+          "bboxY0": 0.62451,
+          "bboxX1": 0.488758,
+          "bboxY1": 0.840368,
+          "bboxMode": "block",
+          "readingOrder": 50
+        },
+        {
+          "page": 3,
+          "snippet": "Despite these advancements for single-hop\nretrieval-augmented LLMs, however, the complex-\nity of some queries needs a more complex strategy.",
+          "chunkId": 103,
+          "bboxX0": 0.118387,
+          "bboxY0": 0.334005,
+          "bboxX1": 0.488926,
+          "bboxY1": 0.668922,
+          "bboxMode": "precise",
+          "readingOrder": 3
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 1847,
+      "tokenUsage": {
+        "prompt": 1236,
+        "completion": 110,
+        "total": 1346,
+        "costCny": 0.001456
+      }
+    },
+    {
+      "id": "O09",
+      "paperId": 3,
+      "question": "总结这篇论文的核心方法。",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "本文提出Rewrite-Retrieve-Read框架，针对检索增强大语言模型中输入文本与检索所需知识之间存在差距的问题，从查询改写角度出发，先提示LLM生成查询，再用网络搜索引擎检索上下文，并引入可训练的小模型（T5-large）作为改写器，以读者在下游任务上的表现为奖励来学习适配检索查询，从而在冻结的检索器和LLM读者之间实现对齐；实验在HotpotQA、AmbigNQ、PopQA和MMLU等知识密集型任务上进行，以ChatGPT和Vicuna-13B作为LLM读者，结果表明查询改写能持续提升检索增强LLM的性能，且较小的语言模型能够胜任查询改写。",
+      "citations": [
+        {
+          "page": 6,
+          "snippet": "GPT. More\ninformation on datasets and training setup are pre-\nsented in the appendix.",
+          "chunkId": 262,
+          "bboxX0": 0.513626,
+          "bboxY0": 0.315772,
+          "bboxX1": 0.884002,
+          "bboxY1": 0.654373,
+          "bboxMode": "precise",
+          "readingOrder": 18
+        },
+        {
+          "page": 2,
+          "snippet": "Vicuna-13B (Chiang et al., 2023) as the LLM\nreader. The results show that query rewriting con-\nsistently improves the retrieve-augmented LLM\nperformance.",
+          "chunkId": 228,
+          "bboxX0": 0.118387,
+          "bboxY0": 0.62882,
+          "bboxX1": 0.488918,
+          "bboxY1": 0.918987,
+          "bboxMode": "precise",
+          "readingOrder": 3
+        },
+        {
+          "page": 2,
+          "snippet": "The results also indicate that the\nsmaller language model can be competent for query\nrewriting.",
+          "chunkId": 229,
+          "bboxX0": 0.513626,
+          "bboxY0": 0.087267,
+          "bboxX1": 0.884001,
+          "bboxY1": 0.349253,
+          "bboxMode": "precise",
+          "readingOrder": 5
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 1448,
+      "tokenUsage": {
+        "prompt": 1274,
+        "completion": 145,
+        "total": 1419,
+        "costCny": 0.001564
+      }
+    },
+    {
+      "id": "O10",
+      "paperId": 4,
+      "question": "这篇论文的主要结论是什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "本文提出实时端到端目标检测器RT-DETR，以解决YOLO系列受NMS影响速度与精度、而DETR计算成本高难以实用的矛盾；其方法包括不确定性最小化查询选择（定量分析显示其提供更多高质量编码器特征，从而提升检测器精度）以及支持通过调整嵌入维度、通道数、Transformer层数和RepBlock数量进行灵活缩放的混合编码器；实验在COCO val2017上可视化展示了RT-DETR-R101在复杂场景（小目标、密集目标）及运动模糊、旋转、遮挡等困难条件下的检测表现，结论是RT-DETR作为首个实时端到端目标检测器能够有效应对上述困境并展现出优异的检测性能。",
+      "citations": [
+        {
+          "page": 6,
+          "snippet": "The top and right density\ncurves reflect the number of dots for two types.",
+          "chunkId": 362,
+          "bboxX0": 0.081377,
+          "bboxY0": 0.439219,
+          "bboxX1": 0.470766,
+          "bboxY1": 0.770551,
+          "bboxMode": "precise",
+          "readingOrder": 10
+        },
+        {
+          "page": 6,
+          "snippet": "Since real-time detectors typically provide models at differ-\nent scales to accommodate different scenarios, RT-DETR\nalso supports flexible scaling.",
+          "chunkId": 363,
+          "bboxX0": 0.081377,
+          "bboxY0": 0.516549,
+          "bboxX1": 0.470766,
+          "bboxY1": 0.900773,
+          "bboxMode": "precise",
+          "readingOrder": 11
+        },
+        {
+          "page": 9,
+          "snippet": "Deep residual learning for image recognition. In Proceedings\nof the IEEE/CVF Conference on Computer Vision and Pattern\nRecognition, pages 770–778, 2016.",
+          "chunkId": 389,
+          "bboxX0": 0.081882,
+          "bboxY0": 0.747755,
+          "bboxX1": 0.470471,
+          "bboxY1": 0.90049,
+          "bboxMode": "precise",
+          "readingOrder": 12
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 1267,
+      "tokenUsage": {
+        "prompt": 1489,
+        "completion": 154,
+        "total": 1643,
+        "costCny": 0.001797
+      }
+    },
+    {
+      "id": "N01",
+      "paperId": 5,
+      "question": "这篇论文介绍了如何烹饪红烧肉吗？",
+      "kind": "negative",
+      "status": "ok",
+      "answer": "本文未涉及该内容",
+      "citations": [],
+      "answered": false,
+      "citationCount": 0,
+      "negativePassed": true,
+      "model": "deepseek-chat",
+      "elapsedMs": 589,
+      "tokenUsage": {
+        "prompt": 658,
+        "completion": 5,
+        "total": 663,
+        "costCny": 0.000668
+      }
+    },
+    {
+      "id": "N02",
+      "paperId": 6,
+      "question": "这篇论文研究火星土壤的铁含量吗？",
+      "kind": "negative",
+      "status": "ok",
+      "answer": "本文未涉及该内容",
+      "citations": [],
+      "answered": false,
+      "citationCount": 0,
+      "negativePassed": true,
+      "model": "deepseek-chat",
+      "elapsedMs": 754,
+      "tokenUsage": {
+        "prompt": 820,
+        "completion": 5,
+        "total": 825,
+        "costCny": 0.00083
+      }
+    }
+  ]
+}

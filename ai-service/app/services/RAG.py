@@ -1,5 +1,6 @@
 """论文问答：检索 → Prompt → 大模型 → 答案与引用（#19）。"""
 
+import json
 import os
 import re
 import time
@@ -22,7 +23,7 @@ OVERVIEW_ZH_PATTERNS = (
     "总结", "概述", "简介", "贡献", "创新点", "解决什么问题",
     "解决了什么", "解决的问题", "研究问题", "研究什么问题",
     "主要研究什么", "研究目标", "核心问题", "用了什么数据",
-    "什么数据集", "结论",
+    "什么数据集", "结论", "方法对比", "比较方法", "方法比较",
 )
 
 OVERVIEW_EN_PATTERNS = (
@@ -182,13 +183,20 @@ def _fetch_anchor_chunks(paper_id, limit=OVERVIEW_ANCHOR_LIMIT):
                         (paper_id, limit))
             last = [_row_to_chunk(row) for row in reversed(cur.fetchall())]
 
+            # 标题和摘要正文在 PDF 中可能被图表分开多个 chunk。
+            # 在标题后有限窗口内优先选信息量较高的正文，而不是只取标题。
             cur.execute(
-                base + "and (content ilike %s or content ilike %s) "
-                "order by chunk_index asc limit %s",
-                (paper_id, "%abstract%", "%摘要%", limit),
+                base + "and chunk_index between "
+                "(select min(chunk_index) from chunks where paper_id = %s "
+                "and (content ilike %s or content ilike %s)) and "
+                "(select min(chunk_index) + 6 from chunks where paper_id = %s "
+                "and (content ilike %s or content ilike %s)) "
+                "order by (content ~* %s) desc, length(content) desc, chunk_index asc limit %s",
+                (paper_id, paper_id, "%abstract%", "%摘要%", paper_id,
+                 "%abstract%", "%摘要%",
+                 r"(we[[:space:]]+(propose|proposed|present|presented|introduce|introduced)|本文提出|我们提出)", limit),
             )
             abstract = [_row_to_chunk(row) for row in cur.fetchall()]
-
             _add_block_spans(cur, first + abstract + last)
 
     return first, abstract, last
@@ -229,31 +237,31 @@ def search_overview_chunks(paper_id, question, top_k=OVERVIEW_TOP_K):
 
     merged = []
     by_id = {}
-    groups = (
-        (first, 0),
-        (abstract, 0),
-        (conclusion, 2),
-        (last, 0),
-        (dense, 1),
-    )
-    for group, citation_priority in groups:
-        for chunk in group:
-            chunk_id = chunk["chunk_id"]
-            existing = by_id.get(chunk_id)
-            if existing is not None:
-                existing["similarity"] = max(
-                    existing["similarity"], chunk["similarity"]
-                )
-                existing["_citation_priority"] = max(
-                    existing["_citation_priority"], citation_priority
-                )
-                continue
-
-            chunk["_citation_priority"] = citation_priority
-            by_id[chunk_id] = chunk
-            merged.append(chunk)
-            if len(merged) >= top_k:
-                return merged
+    # 给相关检索保留空间；仍处理所有重复项，以更新锚点的相关度。
+    anchor_limit = max(0, top_k - min(2, top_k))
+    anchor_groups = ((first, 0), (abstract, 0), (conclusion, 2), (last, 0))
+    anchors = []
+    for index in range(max((len(group) for group, _ in anchor_groups), default=0)):
+        for group, priority in anchor_groups:
+            if index < len(group):
+                anchors.append((group[index], priority, anchor_limit))
+    candidates = anchors + [(chunk, 1, top_k) for chunk in dense]
+    for chunk, citation_priority, limit in candidates:
+        chunk_id = chunk["chunk_id"]
+        existing = by_id.get(chunk_id)
+        if existing is not None:
+            existing["similarity"] = max(
+                existing["similarity"], chunk["similarity"]
+            )
+            existing["_citation_priority"] = max(
+                existing["_citation_priority"], citation_priority
+            )
+            continue
+        if len(merged) >= limit:
+            continue
+        chunk = {**chunk, "_citation_priority": citation_priority}
+        by_id[chunk_id] = chunk
+        merged.append(chunk)
     return merged
 
 
@@ -266,13 +274,13 @@ def build_prompt(question, chunks, overview=False, term_input=False):
 
     if overview:
         system = (
-            "你是严谨的论文阅读助手。用户问的是论文的整体内容。"
-            "请综合给出的摘要、首段、末段和相关片段，用中文概括："
-            "1) 论文主题和要解决的问题；2) 主要贡献或方法；"
-            "3) 使用的数据或实验；4) 结论。"
+            "你是严谨的论文阅读助手。请根据给出的原文证据回答用户的概括类问题。"
+            "全文概览可包括论文主题、方法、数据或实验和结论；"
+            "若用户只问其中某方面，应重点回答该问题。"
             "只依据原文，不要使用原文之外的知识，不要编造或推测。"
-            "如果片段不足以回答，仍然只输出这一句话，不要补充解释：本文未涉及该内容\n"
-            "回答使用中文，简洁准确。"
+            "如果只支持问题的一部分，先回答有依据的部分，说明其余部分无法从当前片段确认。"
+            "只有所有问题部分都没有依据时，才只输出这一句话：本文未涉及该内容\n"
+            "回答使用中文，简洁准确。不要在回答中引用片段编号。"
         )
     elif term_input:
         system = (
@@ -390,7 +398,7 @@ def _build_citations(chunks, max_citations):
     if max_citations <= 0:
         return citations
     for chunk in citation_chunks:
-        snippet = _citation_snippet(chunk["content"])
+        snippet = chunk.get("_evidence_snippet") or _citation_snippet(chunk["content"])
         if not snippet:
             continue
         citations.append({
@@ -435,6 +443,161 @@ def _result(answer, citations, start, usage=None, model=None):
         "tokenUsage": _token_usage(usage),
     }
 
+def _overview_evidence_prompt(question, chunks):
+    """逐段提取可核对的原文，之后再单独汇总。"""
+    parts = ["[片段%d｜第%d页]\n%s" % (i, chunk["page"], chunk["content"])
+             for i, chunk in enumerate(chunks, 1)]
+    return [
+        {"role": "system", "content": (
+            "你是严谨的论文阅读助手。逐段寻找能够回答用户问题的依据，"
+            "只返回 JSON 数组，不要返回 Markdown。每项格式为"
+            '{"segment":片段编号,"quote":"原文中的完整句子"}。'
+            "原句必须逐字来自对应片段，保留原文语言，不要改写或编造。"
+            "优先选择直接描述论文提出的方法、贡献及实验结果的句子，并按回答问题的重要性排序；"
+            "全文概览优先覆盖方法和结果，避免只摘研究背景。"
+            "每段可以选择多个完整句子，每句单独一项。"
+            "没有相关依据返回空数组 []。"
+        )},
+        {"role": "user", "content": "原文片段：\n" + "\n\n".join(parts)
+         + "\n\n用户问题：" + question},
+    ]
+
+
+def _overview_evidence_snippet(quote):
+    """长句保留原文末尾且不从单词中间开始，满足 200 字及句末约束。"""
+    snippet = _citation_snippet(quote)
+    if snippet:
+        return snippet
+    text = quote.strip()
+    if not text or text[-1] not in ".!?。！？" or text[0] in "-‐‑–—" or not _is_prose(text):
+        return ""
+    if len(text) <= _SNIPPET_LIMIT:
+        return text
+    start = len(text) - _SNIPPET_LIMIT
+    while start < len(text):
+        match = re.search(r"\s+", text[start:])
+        if not match:
+            return ""
+        space = start + match.start()
+        start += match.end()
+        # 换行断词（strat-\negy）不能从后半个单词起截。
+        if space and text[space - 1] in "-‐‑":
+            continue
+        candidate = text[start:].strip()
+        if _is_prose(candidate):
+            return candidate
+    return ""
+
+
+def _find_evidence_quote(content, quote):
+    """仅容许空白和 PDF 行末断词差异，并返回原文中的实际范围。"""
+    if len(quote) > 1500:
+        return None
+    tokens = []
+    previous = ""
+    for char in quote.strip():
+        if char.isspace():
+            if tokens and tokens[-1] != r"\s+":
+                tokens.append(r"\s+")
+            previous = ""
+        else:
+            if previous.isascii() and previous.isalpha() and char.isascii() and char.isalpha():
+                tokens.append(r"(?:[-‐‑]\s*\n\s*)?")
+            elif previous and previous in "-‐‑" and char.isascii() and char.isalpha():
+                # 模型保留连字符但省略了 PDF 在连字符后的换行。
+                tokens.append(r"(?:\s*\n\s*)?")
+            tokens.append(re.escape(char))
+            previous = char
+    return re.search("".join(tokens), content) if tokens else None
+
+
+def _parse_overview_evidence(text, chunks):
+    """只保留能在原片段逐字核对且能生成完整句引用的证据。"""
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I)
+    try:
+        items = json.loads(text)
+        if not isinstance(items, list):
+            raise ValueError("证据不是数组")
+        selected = []
+        seen = set()
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            index = item.get("segment")
+            quote = item.get("quote")
+            if (type(index) is not int or not 1 <= index <= len(chunks)
+                    or not isinstance(quote, str) or not quote.strip()):
+                continue
+            source = chunks[index - 1]
+            # 允许空格及 PDF 行末断词差异，但最终仍只使用匹配到的原文。
+            match = _find_evidence_quote(source["content"], quote)
+            if not match:
+                continue
+            original = match.group()
+            snippet = _overview_evidence_snippet(original)
+            if not snippet:
+                continue
+            key = (index, original)
+            if key not in seen:
+                seen.add(key)
+                selected.append({**source, "content": original, "_evidence_snippet": snippet})
+        if items and not selected:
+            raise ValueError("没有可核对的完整句子")
+        return selected
+    except (ValueError, TypeError) as e:
+        raise llm_client.LLMError("概览证据格式异常: " + str(e))
+
+
+def _rank_overview_evidence(question, chunks):
+    """全文概览优先保留论文自身的方法和结果，不改变特定问题的取证顺序。"""
+    text = question.strip().lower().rstrip("？?。 ")
+    if text not in ("这篇文献讲了什么", "这篇论文讲了什么", "这篇文章讲了什么"):
+        return chunks
+    method = re.compile(
+        r"\b(?:we|this (?:paper|work|study))\s+(?:propose[ds]?|present(?:ed|s)?|"
+        r"introduce[ds]?|design(?:ed|s)?|develop(?:ed|s)?)\b|"
+        r"(?:本文|我们)(?:提出|设计|构建)|\bclassifier\b", re.I)
+    result = re.compile(r"\b(?:experiments?|experimental results?|results?|"
+                        r"evaluation|evaluations)\b|实验结果|研究结果", re.I)
+    # 排序时还原 PDF 换行断词，原文和最终引用本身不作改写。
+    normalized = [re.sub(r"(?<=[A-Za-z])[-‐‑]\s+(?=[a-z])", "", c["content"])
+                  for c in chunks]
+    methods = [i for i, content in enumerate(normalized) if method.search(content)]
+    results = [i for i, content in enumerate(normalized) if result.search(content)]
+    priority = methods[:1] + [i for i in results if i not in methods][:1] + methods[1:]
+    seen = set(priority)
+    return [chunks[i] for i in priority] + [c for i, c in enumerate(chunks) if i not in seen]
+
+
+def _chat_with_budget(messages, start, api_key, base_url, model):
+    remaining = MAX_TOTAL_SECONDS - (time.time() - start)
+    if remaining <= 1:
+        raise QaError("LLM_TIMEOUT", "问答阶段耗时超过预算")
+    try:
+        return llm_client.chat(
+            messages, timeout=min(remaining, llm_client.DEFAULT_TIMEOUT),
+            api_key=api_key, base_url=base_url, model=model,
+        )
+    except llm_client.LLMTimeout:
+        raise QaError("LLM_TIMEOUT", "大模型请求超时")
+    except llm_client.LLMAuthError as e:
+        raise QaError("LLM_AUTH_ERROR", "大模型鉴权失败: " + str(e))
+    except Exception as e:
+        raise QaError("LLM_ERROR", "大模型调用失败: " + str(e))
+
+
+def _sum_usage(*usages):
+    prompt = sum(int(usage.get("prompt_tokens") or 0) for usage in usages)
+    completion = sum(int(usage.get("completion_tokens") or 0) for usage in usages)
+    total = sum(int(usage.get("total_tokens") or
+                    (int(usage.get("prompt_tokens") or 0) +
+                     int(usage.get("completion_tokens") or 0))) for usage in usages)
+    return {"prompt_tokens": prompt, "completion_tokens": completion,
+            "total_tokens": total}
+
+
 def answer_question(paper_id, question, top_k=3, max_citations=3,
                     api_key=None, base_url=None, model=None):
     """完整问答链路。调用前由路由层确认论文存在且已有 chunks。
@@ -468,21 +631,28 @@ def answer_question(paper_id, question, top_k=3, max_citations=3,
         # 错误码受 frozen 契约约束仍用 LLM_TIMEOUT，但文案要说明慢在检索
         raise QaError("LLM_TIMEOUT", "检索阶段耗时超过预算")
 
-    messages = build_prompt(question, chunks, overview=overview, term_input=term_input)
-    try:
-        answer, usage = llm_client.chat(
-            messages,
-            timeout=min(remaining, llm_client.DEFAULT_TIMEOUT),
-            api_key=api_key,
-            base_url=base_url,
-            model=model,
+    evidence_usage = {}
+    if overview:
+        evidence_text, evidence_usage = _chat_with_budget(
+            _overview_evidence_prompt(question, chunks), start, api_key, base_url, model,
         )
-    except llm_client.LLMTimeout:
-        raise QaError("LLM_TIMEOUT", "大模型请求超时")
-    except llm_client.LLMAuthError as e:
-        raise QaError("LLM_AUTH_ERROR", "大模型鉴权失败: " + str(e))
-    except Exception as e:
-        raise QaError("LLM_ERROR", "大模型调用失败: " + str(e))
+        try:
+            chunks = _parse_overview_evidence(evidence_text, chunks)
+        except llm_client.LLMError as e:
+            raise QaError("LLM_ERROR", str(e))
+        if not chunks:
+            return _result(NO_ANSWER, [], start, evidence_usage, model=model)
+        if max_citations > 0:
+            # 先固定可展示的证据，再据同样的片段生成回答，避免引用截断后丢失依据。
+            chunks = _rank_overview_evidence(question, chunks)
+            chunks = [{**chunk, "content": chunk["_evidence_snippet"],
+                       "_citation_priority": 0, "similarity": 0.0}
+                      for chunk in chunks[:max_citations]]
+
+    messages = build_prompt(question, chunks, overview=overview, term_input=term_input)
+    answer, usage = _chat_with_budget(messages, start, api_key, base_url, model)
+    if overview:
+        usage = _sum_usage(evidence_usage, usage)
 
     answer = answer.strip()
     if NO_ANSWER in answer:
