@@ -22,13 +22,26 @@ sys.path.insert(0, BASE_DIR)
 from app.services.chunker import build_chunks
 from app.services.pdf_extractor import extract_blocks
 
-# 单栏严格基线：单栏论文的切片内容必须逐字节不变
-STRICT_BASELINES = {
-    "attention.pdf": (
-        77,
-        "2ed77607a0f370d6d8cc4e2e3130ff299cedf3fa317b3ab7752ed92d835e8ba1",
-    ),
+# 单栏严格基线：切片数量和内容哈希按 PyMuPDF 版本分别冻结。
+# PyMuPDF 升级可能改变 PDF 文本块拆分/空白，但不应因此把不同版本混用同一哈希。
+STRICT_BASELINES_BY_PYMUPDF_VERSION = {
+    "2.0": {
+        "attention.pdf": (
+            77,
+            "2ed77607a0f370d6d8cc4e2e3130ff299cedf3fa317b3ab7752ed92d835e8ba1",
+        ),
+    },
+    "2.3": {
+        "attention.pdf": (
+            77,
+            "dc3c86cce381a8d23fa9090a352acd8aa124fea993a1d7346f8403a28663316b",
+        ),
+    },
 }
+# 未登记版本暂按 2.0 基线严格检查；若解析内容有变化，检查会失败并要求新增该版本基线。
+STRICT_BASELINES = STRICT_BASELINES_BY_PYMUPDF_VERSION.get(
+    str(pymupdf.__version__), STRICT_BASELINES_BY_PYMUPDF_VERSION["2.0"]
+)
 
 # 双栏预期基线：#81 按阅读顺序重排后，chunk 边界会变化；由 #82 人工抽查后冻结。
 # 换切片规则或重排规则时必须重新人工确认，不能只看哈希。
