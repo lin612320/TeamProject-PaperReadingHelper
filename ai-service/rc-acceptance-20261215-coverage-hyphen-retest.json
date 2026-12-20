@@ -1,0 +1,1214 @@
+{
+  "label": "after",
+  "createdAt": "2026-12-15T12:18:39.474613+00:00",
+  "cases": [
+    {
+      "id": "O01",
+      "paperId": 1,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "这篇文献提出了一种新的简单网络架构——Transformer，它完全基于注意力机制，摒弃了循环和卷积结构。作者在两个机器翻译任务上进行了实验，结果表明该模型在质量上更优，同时具有更好的并行性，训练所需时间显著减少。文献还指出，当时主流的序列转换模型是基于复杂的循环或卷积神经网络，包含编码器和解码器。",
+      "citations": [
+        {
+          "page": 1,
+          "snippet": "We propose a new simple network architecture, the Transformer,\nbased solely on attention mechanisms, dispensing with recurrence and convolutions\nentirely.",
+          "chunkId": 670,
+          "bboxX0": 0.017876,
+          "bboxY0": 0.270101,
+          "bboxX1": 0.767626,
+          "bboxY1": 0.727398,
+          "bboxMode": "precise",
+          "readingOrder": 12,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.38465193206188725,
+              "bboxY0": 0.358000514483211,
+              "bboxX1": 0.5555791917190053,
+              "bboxY1": 0.4004622565375434,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.38892484178730086,
+              "bboxY0": 0.42112801291725854,
+              "bboxX1": 0.6111140531652114,
+              "bboxY1": 0.4498157693882181,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.46365685556449143,
+              "bboxY0": 0.4868752065331045,
+              "bboxX1": 0.5363452387791053,
+              "bboxY1": 0.5019701562746607,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.017875817866107216,
+              "bboxY0": 0.2701009885229246,
+              "bboxX1": 0.061470586490007785,
+              "bboxY1": 0.7007575757575758,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.23457027260774102,
+              "bboxY0": 0.5218867292307844,
+              "bboxX1": 0.7676260954414318,
+              "bboxY1": 0.727397803104285,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "Experiments on two machine translation tasks show these models to\nbe superior in quality while being more parallelizable and requiring significantly\nless time to train.",
+          "chunkId": 670,
+          "bboxX0": 0.017876,
+          "bboxY0": 0.270101,
+          "bboxX1": 0.767626,
+          "bboxY1": 0.727398,
+          "bboxMode": "precise",
+          "readingOrder": 12,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.38465193206188725,
+              "bboxY0": 0.358000514483211,
+              "bboxX1": 0.5555791917190053,
+              "bboxY1": 0.4004622565375434,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.38892484178730086,
+              "bboxY0": 0.42112801291725854,
+              "bboxX1": 0.6111140531652114,
+              "bboxY1": 0.4498157693882181,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.46365685556449143,
+              "bboxY0": 0.4868752065331045,
+              "bboxX1": 0.5363452387791053,
+              "bboxY1": 0.5019701562746607,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.017875817866107216,
+              "bboxY0": 0.2701009885229246,
+              "bboxX1": 0.061470586490007785,
+              "bboxY1": 0.7007575757575758,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.23457027260774102,
+              "bboxY0": 0.5218867292307844,
+              "bboxX1": 0.7676260954414318,
+              "bboxY1": 0.727397803104285,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "The dominant sequence transduction models are based on complex recurrent or\nconvolutional neural networks that include an encoder and a decoder.",
+          "chunkId": 670,
+          "bboxX0": 0.017876,
+          "bboxY0": 0.270101,
+          "bboxX1": 0.767626,
+          "bboxY1": 0.727398,
+          "bboxMode": "precise",
+          "readingOrder": 12,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.38465193206188725,
+              "bboxY0": 0.358000514483211,
+              "bboxX1": 0.5555791917190053,
+              "bboxY1": 0.4004622565375434,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.38892484178730086,
+              "bboxY0": 0.42112801291725854,
+              "bboxX1": 0.6111140531652114,
+              "bboxY1": 0.4498157693882181,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.46365685556449143,
+              "bboxY0": 0.4868752065331045,
+              "bboxX1": 0.5363452387791053,
+              "bboxY1": 0.5019701562746607,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.017875817866107216,
+              "bboxY0": 0.2701009885229246,
+              "bboxX1": 0.061470586490007785,
+              "bboxY1": 0.7007575757575758,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.23457027260774102,
+              "bboxY0": 0.5218867292307844,
+              "bboxX1": 0.7676260954414318,
+              "bboxY1": 0.727397803104285,
+              "bboxMode": "block"
+            }
+          ]
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 1827,
+      "tokenUsage": {
+        "prompt": 1728,
+        "completion": 288,
+        "total": 2016,
+        "costCny": 0.002304
+      }
+    },
+    {
+      "id": "O02",
+      "paperId": 2,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "这篇文献提出了一种名为 Adaptive-RAG 的方法，其核心是训练一个语言模型，利用自动收集的标签来预测输入查询的复杂度水平；这些标签来自模型的实际预测结果以及数据集固有的归纳偏差。该方法将外部知识库中的非参数知识引入大语言模型，以提升问答等任务的回答准确性。实验结果表明，Adaptive-RAG 能够在效率与准确性之间持续取得平衡。",
+      "citations": [
+        {
+          "page": 1,
+          "snippet": "LM trained to predict\nthe complexity level of incoming queries with\nautomatically collected labels, obtained from\nactual predicted outcomes of models and in-\nherent inductive biases in datasets.",
+          "chunkId": 85,
+          "bboxX0": 0.147066,
+          "bboxY0": 0.290471,
+          "bboxX1": 0.459922,
+          "bboxY1": 0.799287,
+          "bboxMode": "precise",
+          "readingOrder": 6,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.14706623150492534,
+              "bboxY0": 0.29047143203267967,
+              "bboxX1": 0.45992239107507615,
+              "bboxY1": 0.7992873613316857,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 15,
+          "snippet": "The experimental results show that\nour Adaptive-RAG consistently balances between\nefficiency and accuracy.",
+          "chunkId": 215,
+          "bboxX0": 0.118387,
+          "bboxY0": 0.50038,
+          "bboxX1": 0.870107,
+          "bboxY1": 0.743385,
+          "bboxMode": "block",
+          "readingOrder": 33,
+          "spans": [
+            {
+              "page": 15,
+              "bboxX0": 0.19103487316007933,
+              "bboxY0": 0.5003801783532361,
+              "bboxX1": 0.8701074807531055,
+              "bboxY1": 0.5075470912948582,
+              "bboxMode": "block"
+            },
+            {
+              "page": 15,
+              "bboxX0": 0.11838710019745716,
+              "bboxY0": 0.5371000859388673,
+              "bboxX1": 0.4887636135007457,
+              "bboxY1": 0.7433854113879221,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "the non-parametric\nknowledge from external knowledge bases into\nLLMs, have emerged as a promising approach\nto enhancing response accuracy in several tasks,\nsuch as Question-Answering (QA).",
+          "chunkId": 84,
+          "bboxX0": 0.147066,
+          "bboxY0": 0.1867,
+          "bboxX1": 0.818825,
+          "bboxY1": 0.799287,
+          "bboxMode": "block",
+          "readingOrder": 3,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.27818852595334237,
+              "bboxY0": 0.18670034043507078,
+              "bboxX1": 0.7259911358574519,
+              "bboxY1": 0.2026838714045995,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.18619595279484205,
+              "bboxY0": 0.20458858742862412,
+              "bboxX1": 0.8188248602840438,
+              "bboxY1": 0.218789017398452,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.26501653029497996,
+              "bboxY0": 0.26332440305691235,
+              "bboxX1": 0.3397470594182181,
+              "bboxY1": 0.27752483302674025,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.14706623150492534,
+              "bboxY0": 0.29047143203267967,
+              "bboxX1": 0.45992239107507615,
+              "bboxY1": 0.7992873613316857,
+              "bboxMode": "block"
+            }
+          ]
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 2276,
+      "tokenUsage": {
+        "prompt": 1919,
+        "completion": 460,
+        "total": 2379,
+        "costCny": 0.002839
+      }
+    },
+    {
+      "id": "O03",
+      "paperId": 3,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "当前片段仅包含零散语句（如“query rewriting”“retrieval”“pipeline”等），无法据此概括论文主题、方法、数据或结论。本文未涉及该内容",
+      "citations": [],
+      "answered": false,
+      "citationCount": 0,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 2457,
+      "tokenUsage": {
+        "prompt": 1650,
+        "completion": 557,
+        "total": 2207,
+        "costCny": 0.002764
+      }
+    },
+    {
+      "id": "O04",
+      "paperId": 4,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "这篇文献提出了实时端到端目标检测器 RT-DETR（Real-Time DEtection TRansformer），作者称其为据其所知首个实时端到端目标检测器，旨在解决相关困境。方法上包括两部分：一是设计高效混合编码器，通过解耦尺度内交互与跨尺度融合来快速处理多尺度特征，以提升速度；二是提出不确定性最小化查询选择，为解码器提供高质量初始查询，以提升精度。",
+      "citations": [
+        {
+          "page": 1,
+          "snippet": "In this paper, we propose the\nReal-Time DEtection TRansformer (RT-DETR), the first\nreal-time end-to-end object detector to our best knowledge\nthat addresses the above dilemma.",
+          "chunkId": 318,
+          "bboxX0": 0.017876,
+          "bboxY0": 0.243463,
+          "bboxX1": 0.723034,
+          "bboxY1": 0.700758,
+          "bboxMode": "block",
+          "readingOrder": 4,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.24589541067484938,
+              "bboxY0": 0.24346341990461254,
+              "bboxX1": 0.7230340296926062,
+              "bboxY1": 0.2547846322107797,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.23855391359017566,
+              "bboxY0": 0.26723511050445864,
+              "bboxX1": 0.3112422968047896,
+              "bboxY1": 0.2823300602460148,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.017875817866107216,
+              "bboxY0": 0.2715152008364899,
+              "bboxX1": 0.061470586490007785,
+              "bboxY1": 0.7007575757575758,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.08088889153175105,
+              "bboxY0": 0.2991516036216659,
+              "bboxX1": 0.4706211962731056,
+              "bboxY1": 0.6740772748234296,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "Specifi-\ncally, we design an efficient hybrid encoder to expeditiously\nprocess multi-scale features by decoupling intra-scale inter-\naction and cross-scale fusion to improve speed.",
+          "chunkId": 319,
+          "bboxX0": 0.080889,
+          "bboxY0": 0.299152,
+          "bboxX1": 0.470621,
+          "bboxY1": 0.674077,
+          "bboxMode": "precise",
+          "readingOrder": 7,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.08088889153175105,
+              "bboxY0": 0.2991516036216659,
+              "bboxX1": 0.4706211962731056,
+              "bboxY1": 0.6740772748234296,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "Then, we\npropose the uncertainty-minimal query selection to provide\nhigh-quality initial queries to the decoder, thereby improv-\ning accuracy.",
+          "chunkId": 319,
+          "bboxX0": 0.080889,
+          "bboxY0": 0.299152,
+          "bboxX1": 0.470621,
+          "bboxY1": 0.674077,
+          "bboxMode": "precise",
+          "readingOrder": 7,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.08088889153175105,
+              "bboxY0": 0.2991516036216659,
+              "bboxX1": 0.4706211962731056,
+              "bboxY1": 0.6740772748234296,
+              "bboxMode": "block"
+            }
+          ]
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 2775,
+      "tokenUsage": {
+        "prompt": 1820,
+        "completion": 627,
+        "total": 2447,
+        "costCny": 0.003074
+      }
+    },
+    {
+      "id": "O05",
+      "paperId": 5,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "这篇文献提出了一种多模态融合深度网络 HUENet，用于在复杂地形中改进 HUE 识别。该方法整合空间域和频域特征，并引入多尺度频域空间与通道注意力（MFSCA）模块来增强特征表示与融合。实验结果表明，HUENet 显著优于主流机器学习和深度学习模型，mIoU 提升 3.28%–14.67%，效率也有明显提升。",
+      "citations": [
+        {
+          "page": 2,
+          "snippet": "To address this issue, we proposed a \nmultimodal fusion deep network (HUENet) that integrates spatial- and frequency- \ndomain features for improved HUE identification in complex terrains.",
+          "chunkId": 426,
+          "bboxX0": 0.141142,
+          "bboxY0": 0.278413,
+          "bboxX1": 0.880017,
+          "bboxY1": 0.531478,
+          "bboxMode": "precise",
+          "readingOrder": 5,
+          "spans": [
+            {
+              "page": 2,
+              "bboxX0": 0.7278086275384749,
+              "bboxY0": 0.27841349471243343,
+              "bboxX1": 0.8800171475408289,
+              "bboxY1": 0.31073342296218615,
+              "bboxMode": "block"
+            },
+            {
+              "page": 2,
+              "bboxX0": 0.7278086275384749,
+              "bboxY0": 0.3199845593627867,
+              "bboxX1": 0.8790454467250186,
+              "bboxY1": 0.36359020999466546,
+              "bboxMode": "block"
+            },
+            {
+              "page": 2,
+              "bboxX0": 0.14114247849021255,
+              "bboxY0": 0.27841349471243343,
+              "bboxX1": 0.7008554391765736,
+              "bboxY1": 0.5314784369759544,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 2,
+          "snippet": "Experimental results show \nthat HUENet significantly outperforms mainstream machine learning and deep learning \nmodels, with mIoU improvements of 3.28%–14.67% and notable gains in efficiency.",
+          "chunkId": 427,
+          "bboxX0": 0.141142,
+          "bboxY0": 0.278413,
+          "bboxX1": 0.700855,
+          "bboxY1": 0.531478,
+          "bboxMode": "precise",
+          "readingOrder": 7,
+          "spans": [
+            {
+              "page": 2,
+              "bboxX0": 0.14114247849021255,
+              "bboxY0": 0.27841349471243343,
+              "bboxX1": 0.7008554391765736,
+              "bboxY1": 0.5314784369759544,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 2,
+          "snippet": "Then, a \nmulti-scale frequency-domain spatial and channel attention (MFSCA) module was \nintroduced to enhance feature representation and fusion.",
+          "chunkId": 427,
+          "bboxX0": 0.141142,
+          "bboxY0": 0.278413,
+          "bboxX1": 0.700855,
+          "bboxY1": 0.531478,
+          "bboxMode": "precise",
+          "readingOrder": 7,
+          "spans": [
+            {
+              "page": 2,
+              "bboxX0": 0.14114247849021255,
+              "bboxY0": 0.27841349471243343,
+              "bboxX1": 0.7008554391765736,
+              "bboxY1": 0.5314784369759544,
+              "bboxMode": "block"
+            }
+          ]
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 2249,
+      "tokenUsage": {
+        "prompt": 1663,
+        "completion": 408,
+        "total": 2071,
+        "costCny": 0.002479
+      }
+    },
+    {
+      "id": "O06",
+      "paperId": 6,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "这篇文献提出了名为 BERT（Bidirectional Encoder Representations from Transformers）的新语言表示模型。其核心设计是从无标注文本中预训练深度双向表示，在所有层中同时利用左右上下文进行联合条件建模。BERT 只需增加一个输出层，无需大量针对特定任务的架构修改，即可在问答、语言推理等多种任务上构建最先进的模型。",
+      "citations": [
+        {
+          "page": 1,
+          "snippet": "We introduce a new language representa-\ntion model called BERT, which stands for\nBidirectional Encoder Representations from\nTransformers.",
+          "chunkId": 549,
+          "bboxX0": 0.149524,
+          "bboxY0": 0.155403,
+          "bboxX1": 0.827758,
+          "bboxY1": 0.502625,
+          "bboxMode": "block",
+          "readingOrder": 2,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.18107229958529691,
+              "bboxY0": 0.15540290423202885,
+              "bboxX1": 0.8277578021618369,
+              "bboxY1": 0.2023552752211436,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.2669198160730409,
+              "bboxY0": 0.2664530447109753,
+              "bboxX1": 0.34165034519627907,
+              "bboxY1": 0.28065347468080315,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.14952383378984235,
+              "bboxY0": 0.29198525815661636,
+              "bboxX1": 0.45905224873326184,
+              "bboxY1": 0.5026251083298063,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "additional output layer\nto create state-of-the-art models for a wide\nrange of tasks, such as question answering and\nlanguage inference, without substantial task-\nspeciﬁc architecture modiﬁcations.",
+          "chunkId": 549,
+          "bboxX0": 0.149524,
+          "bboxY0": 0.155403,
+          "bboxX1": 0.827758,
+          "bboxY1": 0.502625,
+          "bboxMode": "block",
+          "readingOrder": 2,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.18107229958529691,
+              "bboxY0": 0.15540290423202885,
+              "bboxX1": 0.8277578021618369,
+              "bboxY1": 0.2023552752211436,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.2669198160730409,
+              "bboxY0": 0.2664530447109753,
+              "bboxX1": 0.34165034519627907,
+              "bboxY1": 0.28065347468080315,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.14952383378984235,
+              "bboxY0": 0.29198525815661636,
+              "bboxX1": 0.45905224873326184,
+              "bboxY1": 0.5026251083298063,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "et al., 2018a; Rad-\nford et al., 2018), BERT is designed to pre-\ntrain deep bidirectional representations from\nunlabeled text by jointly conditioning on both\nleft and right context in all layers.",
+          "chunkId": 549,
+          "bboxX0": 0.149524,
+          "bboxY0": 0.155403,
+          "bboxX1": 0.827758,
+          "bboxY1": 0.502625,
+          "bboxMode": "block",
+          "readingOrder": 2,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.18107229958529691,
+              "bboxY0": 0.15540290423202885,
+              "bboxX1": 0.8277578021618369,
+              "bboxY1": 0.2023552752211436,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.2669198160730409,
+              "bboxY0": 0.2664530447109753,
+              "bboxX1": 0.34165034519627907,
+              "bboxY1": 0.28065347468080315,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.14952383378984235,
+              "bboxY0": 0.29198525815661636,
+              "bboxX1": 0.45905224873326184,
+              "bboxY1": 0.5026251083298063,
+              "bboxMode": "block"
+            }
+          ]
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 2028,
+      "tokenUsage": {
+        "prompt": 1829,
+        "completion": 317,
+        "total": 2146,
+        "costCny": 0.002463
+      }
+    },
+    {
+      "id": "O07",
+      "paperId": 1,
+      "question": "这篇论文主要解决什么问题？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "这篇论文主要解决序列转换（sequence transduction）建模问题。原文指出，当时主流的序列转换模型基于复杂的循环或卷积神经网络，包含编码器和解码器；作者提出一种新的简单网络架构 Transformer，完全基于注意力机制，摒弃了循环和卷积。在两项机器翻译任务上的实验表明，该模型质量更优，同时更易并行化、训练时间显著更少。",
+      "citations": [
+        {
+          "page": 1,
+          "snippet": "The dominant sequence transduction models are based on complex recurrent or\nconvolutional neural networks that include an encoder and a decoder.",
+          "chunkId": 670,
+          "bboxX0": 0.017876,
+          "bboxY0": 0.270101,
+          "bboxX1": 0.767626,
+          "bboxY1": 0.727398,
+          "bboxMode": "precise",
+          "readingOrder": 12,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.38465193206188725,
+              "bboxY0": 0.358000514483211,
+              "bboxX1": 0.5555791917190053,
+              "bboxY1": 0.4004622565375434,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.38892484178730086,
+              "bboxY0": 0.42112801291725854,
+              "bboxX1": 0.6111140531652114,
+              "bboxY1": 0.4498157693882181,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.46365685556449143,
+              "bboxY0": 0.4868752065331045,
+              "bboxX1": 0.5363452387791053,
+              "bboxY1": 0.5019701562746607,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.017875817866107216,
+              "bboxY0": 0.2701009885229246,
+              "bboxX1": 0.061470586490007785,
+              "bboxY1": 0.7007575757575758,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.23457027260774102,
+              "bboxY0": 0.5218867292307844,
+              "bboxX1": 0.7676260954414318,
+              "bboxY1": 0.727397803104285,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "We propose a new simple network architecture, the Transformer,\nbased solely on attention mechanisms, dispensing with recurrence and convolutions\nentirely.",
+          "chunkId": 670,
+          "bboxX0": 0.017876,
+          "bboxY0": 0.270101,
+          "bboxX1": 0.767626,
+          "bboxY1": 0.727398,
+          "bboxMode": "precise",
+          "readingOrder": 12,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.38465193206188725,
+              "bboxY0": 0.358000514483211,
+              "bboxX1": 0.5555791917190053,
+              "bboxY1": 0.4004622565375434,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.38892484178730086,
+              "bboxY0": 0.42112801291725854,
+              "bboxX1": 0.6111140531652114,
+              "bboxY1": 0.4498157693882181,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.46365685556449143,
+              "bboxY0": 0.4868752065331045,
+              "bboxX1": 0.5363452387791053,
+              "bboxY1": 0.5019701562746607,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.017875817866107216,
+              "bboxY0": 0.2701009885229246,
+              "bboxX1": 0.061470586490007785,
+              "bboxY1": 0.7007575757575758,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.23457027260774102,
+              "bboxY0": 0.5218867292307844,
+              "bboxX1": 0.7676260954414318,
+              "bboxY1": 0.727397803104285,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "Experiments on two machine translation tasks show these models to\nbe superior in quality while being more parallelizable and requiring significantly\nless time to train.",
+          "chunkId": 670,
+          "bboxX0": 0.017876,
+          "bboxY0": 0.270101,
+          "bboxX1": 0.767626,
+          "bboxY1": 0.727398,
+          "bboxMode": "precise",
+          "readingOrder": 12,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.38465193206188725,
+              "bboxY0": 0.358000514483211,
+              "bboxX1": 0.5555791917190053,
+              "bboxY1": 0.4004622565375434,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.38892484178730086,
+              "bboxY0": 0.42112801291725854,
+              "bboxX1": 0.6111140531652114,
+              "bboxY1": 0.4498157693882181,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.46365685556449143,
+              "bboxY0": 0.4868752065331045,
+              "bboxX1": 0.5363452387791053,
+              "bboxY1": 0.5019701562746607,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.017875817866107216,
+              "bboxY0": 0.2701009885229246,
+              "bboxX1": 0.061470586490007785,
+              "bboxY1": 0.7007575757575758,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.23457027260774102,
+              "bboxY0": 0.5218867292307844,
+              "bboxX1": 0.7676260954414318,
+              "bboxY1": 0.727397803104285,
+              "bboxMode": "block"
+            }
+          ]
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 1660,
+      "tokenUsage": {
+        "prompt": 1595,
+        "completion": 256,
+        "total": 1851,
+        "costCny": 0.002107
+      }
+    },
+    {
+      "id": "O08",
+      "paperId": 2,
+      "question": "概括这篇论文的主要贡献。",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "根据原文片段，这篇论文的主要贡献可概括为：\n\n1. **提出自适应检索策略**：论文提出一种平衡策略，能够根据查询复杂度的不同，在迭代式检索增强LLM、单步检索增强LLM以及无检索方法之间无缝切换（片段2）。\n\n2. **训练查询复杂度预测模型**：训练一个语言模型来预测输入查询的复杂度等级，其标签通过自动收集获得，来源于模型的实际预测结果以及数据集固有的归纳偏置（片段1）。\n\n3. **实验验证效果**：实验结果表明，所提出的Adaptive-RAG在效率与准确性之间持续保持平衡（片段3）。\n\n需要说明的是，当前片段仅提供了上述概括性信息，论文的具体方法细节、实验设置与数据等无法从现有片段中确认。",
+      "citations": [
+        {
+          "page": 1,
+          "snippet": "LM trained to predict\nthe complexity level of incoming queries with\nautomatically collected labels, obtained from\nactual predicted outcomes of models and in-\nherent inductive biases in datasets.",
+          "chunkId": 85,
+          "bboxX0": 0.147066,
+          "bboxY0": 0.290471,
+          "bboxX1": 0.459922,
+          "bboxY1": 0.799287,
+          "bboxMode": "precise",
+          "readingOrder": 6,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.14706623150492534,
+              "bboxY0": 0.29047143203267967,
+              "bboxX1": 0.45992239107507615,
+              "bboxY1": 0.7992873613316857,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "offers a balanced strategy, seamlessly\nadapting between the iterative and single-step\nretrieval-augmented LLMs, as well as the no-\nretrieval methods, in response to a range of\nquery complexities.",
+          "chunkId": 85,
+          "bboxX0": 0.147066,
+          "bboxY0": 0.290471,
+          "bboxX1": 0.459922,
+          "bboxY1": 0.799287,
+          "bboxMode": "precise",
+          "readingOrder": 6,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.14706623150492534,
+              "bboxY0": 0.29047143203267967,
+              "bboxX1": 0.45992239107507615,
+              "bboxY1": 0.7992873613316857,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 15,
+          "snippet": "The experimental results show that\nour Adaptive-RAG consistently balances between\nefficiency and accuracy.",
+          "chunkId": 215,
+          "bboxX0": 0.118387,
+          "bboxY0": 0.50038,
+          "bboxX1": 0.870107,
+          "bboxY1": 0.743385,
+          "bboxMode": "block",
+          "readingOrder": 33,
+          "spans": [
+            {
+              "page": 15,
+              "bboxX0": 0.19103487316007933,
+              "bboxY0": 0.5003801783532361,
+              "bboxX1": 0.8701074807531055,
+              "bboxY1": 0.5075470912948582,
+              "bboxMode": "block"
+            },
+            {
+              "page": 15,
+              "bboxX0": 0.11838710019745716,
+              "bboxY0": 0.5371000859388673,
+              "bboxX1": 0.4887636135007457,
+              "bboxY1": 0.7433854113879221,
+              "bboxMode": "block"
+            }
+          ]
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 2269,
+      "tokenUsage": {
+        "prompt": 1683,
+        "completion": 451,
+        "total": 2134,
+        "costCny": 0.002585
+      }
+    },
+    {
+      "id": "O09",
+      "paperId": 3,
+      "question": "总结这篇论文的核心方法。",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "这篇论文的核心方法是提出 Rewrite-Retrieve-Read 框架，取代此前检索增强大语言模型（retrieval-augmented LLMs）中常用的 retrieve-then-read 流程，重点在于对搜索查询本身进行改写与适配。具体做法是：先提示大语言模型生成查询，再用网络搜索引擎检索上下文。其出发点是输入文本与检索所需知识之间不可避免地存在差距，因此该方法不侧重检索器或阅读器的适配，而是关注查询改写。",
+      "citations": [
+        {
+          "page": 1,
+          "snippet": "This work in-\ntroduces a new framework, Rewrite-Retrieve-\nRead instead of the previous retrieve-then-read\nfor the retrieval-augmented LLMs from the per-\nspective of the query rewriting.",
+          "chunkId": 217,
+          "bboxX0": 0.1471,
+          "bboxY0": 0.181538,
+          "bboxX1": 0.763595,
+          "bboxY1": 0.680367,
+          "bboxMode": "block",
+          "readingOrder": 3,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.2414258194553841,
+              "bboxY0": 0.18153813607920122,
+              "bboxX1": 0.7635953524873674,
+              "bboxY1": 0.23065547199461545,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.26501653029497996,
+              "bboxY0": 0.25464395398246975,
+              "bboxX1": 0.3397470594182181,
+              "bboxY1": 0.2688443839522976,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.1470998365426358,
+              "bboxY0": 0.28503281176981143,
+              "bboxX1": 0.45992767150052877,
+              "bboxY1": 0.6803668619611838,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "the retriever\nor the reader, our approach pays attention to\nthe adaptation of the search query itself, for\nthere is inevitably a gap between the input text\nand the needed knowledge in retrieval.",
+          "chunkId": 217,
+          "bboxX0": 0.1471,
+          "bboxY0": 0.181538,
+          "bboxX1": 0.763595,
+          "bboxY1": 0.680367,
+          "bboxMode": "block",
+          "readingOrder": 3,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.2414258194553841,
+              "bboxY0": 0.18153813607920122,
+              "bboxX1": 0.7635953524873674,
+              "bboxY1": 0.23065547199461545,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.26501653029497996,
+              "bboxY0": 0.25464395398246975,
+              "bboxX1": 0.3397470594182181,
+              "bboxY1": 0.2688443839522976,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.1470998365426358,
+              "bboxY0": 0.28503281176981143,
+              "bboxX1": 0.45992767150052877,
+              "bboxY1": 0.6803668619611838,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "We\nfirst prompt an LLM to generate the query,\nthen use a web search engine to retrieve con-\ntexts.",
+          "chunkId": 217,
+          "bboxX0": 0.1471,
+          "bboxY0": 0.181538,
+          "bboxX1": 0.763595,
+          "bboxY1": 0.680367,
+          "bboxMode": "block",
+          "readingOrder": 3,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.2414258194553841,
+              "bboxY0": 0.18153813607920122,
+              "bboxX1": 0.7635953524873674,
+              "bboxY1": 0.23065547199461545,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.26501653029497996,
+              "bboxY0": 0.25464395398246975,
+              "bboxX1": 0.3397470594182181,
+              "bboxY1": 0.2688443839522976,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.1470998365426358,
+              "bboxY0": 0.28503281176981143,
+              "bboxX1": 0.45992767150052877,
+              "bboxY1": 0.6803668619611838,
+              "bboxMode": "block"
+            }
+          ]
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 2840,
+      "tokenUsage": {
+        "prompt": 1673,
+        "completion": 481,
+        "total": 2154,
+        "costCny": 0.002635
+      }
+    },
+    {
+      "id": "O10",
+      "paperId": 4,
+      "question": "这篇论文的主要结论是什么？",
+      "kind": "overview",
+      "status": "ok",
+      "answer": "根据原文片段，论文提出RT-DETR，即作者所知首个实时端到端目标检测器，以解决实时性与端到端检测之间的矛盾。其方法包括：设计高效混合编码器，通过解耦尺度内交互与跨尺度融合来快速处理多尺度特征以提升速度；提出不确定性最小化查询选择，为解码器提供高质量初始查询以提升精度。片段未给出具体的实验数据或定量结论。",
+      "citations": [
+        {
+          "page": 1,
+          "snippet": "In this paper, we propose the\nReal-Time DEtection TRansformer (RT-DETR), the first\nreal-time end-to-end object detector to our best knowledge\nthat addresses the above dilemma.",
+          "chunkId": 318,
+          "bboxX0": 0.017876,
+          "bboxY0": 0.243463,
+          "bboxX1": 0.723034,
+          "bboxY1": 0.700758,
+          "bboxMode": "block",
+          "readingOrder": 4,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.24589541067484938,
+              "bboxY0": 0.24346341990461254,
+              "bboxX1": 0.7230340296926062,
+              "bboxY1": 0.2547846322107797,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.23855391359017566,
+              "bboxY0": 0.26723511050445864,
+              "bboxX1": 0.3112422968047896,
+              "bboxY1": 0.2823300602460148,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.017875817866107216,
+              "bboxY0": 0.2715152008364899,
+              "bboxX1": 0.061470586490007785,
+              "bboxY1": 0.7007575757575758,
+              "bboxMode": "block"
+            },
+            {
+              "page": 1,
+              "bboxX0": 0.08088889153175105,
+              "bboxY0": 0.2991516036216659,
+              "bboxX1": 0.4706211962731056,
+              "bboxY1": 0.6740772748234296,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "Specifi-\ncally, we design an efficient hybrid encoder to expeditiously\nprocess multi-scale features by decoupling intra-scale inter-\naction and cross-scale fusion to improve speed.",
+          "chunkId": 319,
+          "bboxX0": 0.080889,
+          "bboxY0": 0.299152,
+          "bboxX1": 0.470621,
+          "bboxY1": 0.674077,
+          "bboxMode": "precise",
+          "readingOrder": 7,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.08088889153175105,
+              "bboxY0": 0.2991516036216659,
+              "bboxX1": 0.4706211962731056,
+              "bboxY1": 0.6740772748234296,
+              "bboxMode": "block"
+            }
+          ]
+        },
+        {
+          "page": 1,
+          "snippet": "Then, we\npropose the uncertainty-minimal query selection to provide\nhigh-quality initial queries to the decoder, thereby improv-\ning accuracy.",
+          "chunkId": 319,
+          "bboxX0": 0.080889,
+          "bboxY0": 0.299152,
+          "bboxX1": 0.470621,
+          "bboxY1": 0.674077,
+          "bboxMode": "precise",
+          "readingOrder": 7,
+          "spans": [
+            {
+              "page": 1,
+              "bboxX0": 0.08088889153175105,
+              "bboxY0": 0.2991516036216659,
+              "bboxX1": 0.4706211962731056,
+              "bboxY1": 0.6740772748234296,
+              "bboxMode": "block"
+            }
+          ]
+        }
+      ],
+      "answered": true,
+      "citationCount": 3,
+      "negativePassed": null,
+      "model": "deepseek-chat",
+      "elapsedMs": 2165,
+      "tokenUsage": {
+        "prompt": 1822,
+        "completion": 375,
+        "total": 2197,
+        "costCny": 0.002572
+      }
+    },
+    {
+      "id": "N01",
+      "paperId": 5,
+      "question": "这篇论文介绍了如何烹饪红烧肉吗？",
+      "kind": "negative",
+      "status": "ok",
+      "answer": "本文未涉及该内容",
+      "citations": [],
+      "answered": false,
+      "citationCount": 0,
+      "negativePassed": true,
+      "model": "deepseek-chat",
+      "elapsedMs": 788,
+      "tokenUsage": {
+        "prompt": 658,
+        "completion": 5,
+        "total": 663,
+        "costCny": 0.000668
+      }
+    },
+    {
+      "id": "N02",
+      "paperId": 6,
+      "question": "这篇论文研究火星土壤的铁含量吗？",
+      "kind": "negative",
+      "status": "ok",
+      "answer": "本文未涉及该内容",
+      "citations": [],
+      "answered": false,
+      "citationCount": 0,
+      "negativePassed": true,
+      "model": "deepseek-chat",
+      "elapsedMs": 523,
+      "tokenUsage": {
+        "prompt": 820,
+        "completion": 5,
+        "total": 825,
+        "costCny": 0.00083
+      }
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 -- PaperMind · 数据库表结构契约（PostgreSQL 16 + pgvector）
 -- ============================================================================
 -- 谁和谁的约定：P6 刘征（建表） ↔ P4 刘万礼（读写 papers） ↔ P5 吴啸天（读写 chunks）
--- 版本：1.4.0-frozen   冻结日期：2026-12-14（RC，`#166`：并入 RC 四表、chunk_block 与 kb 归属，并与实现逐列对账）
+-- 版本：1.4.3-frozen   冻结日期：2026-12-16（RC，补 weekly_report 表：1.4.0 漏写，导致 /api/weekly 无表可落）
 --
 -- 【它管什么】
 --   三个人的代码都往这几张表读写，字段名错一个字母就查不出来。
@@ -35,6 +35,11 @@
 --                          chunks.bbox_mode 注释仍是 1.3.1 之前的老语义（precise=单栏、block=双栏），
 --                          改为 1.3.1 的按精度判据
 --                       ④ 未启用的 reading_session / annotation 明确标注「RC 不做」
+--   1.4.3  2026-12-16  补漏：新增 weekly_report 表（/api/weekly 的落库载体）
+--                       · 1.4.0 只写了 /api/weekly 接口与 WeekReport 结构，没建对应的表
+--                         → #154 周报接口没有表可落、无法实现（12-16 站会刘万礼提出）
+--                       · UNIQUE (user_id, week_start) 作为「同一周只生成一份」的幂等兜底
+--                       · stats / compare 用 JSONB，empty / summary 与 01 契约 WeekReport 对齐
 -- ────────────────────────────────────────────────────────────
 
 -- pgvector 扩展：向量检索靠它，必须最先建
@@ -415,6 +420,35 @@ CREATE INDEX IF NOT EXISTS idx_explain_record_user_time
 
 
 -- ============================================================================
+-- 表 9：weekly_report —— 学习周报（1.4.3 新增；1.4.0 漏写的表）
+-- 谁写：P4（/api/weekly 定时生成 + 读取时幂等补生成）
+-- 谁读：P4（/api/weekly 列表、/api/weekly/{id} 详情）
+-- 契约：01-api-contract.yaml 的 WeekReport / WeekReportSummaryItem
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS weekly_report (
+    id                BIGSERIAL    PRIMARY KEY,
+    user_id           BIGINT       NOT NULL
+                      REFERENCES users(id) ON DELETE CASCADE,
+    week_start        DATE         NOT NULL,                 -- 该周周一（Asia/Shanghai 自然周）
+    stats             JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    -- stats 形如 {papers, pages, durationMs, qaCount, explainCount, keywords[]}
+    compare           JSONB,                                 -- 与上一周比较的百分比变化；上周无数据时为空
+    summary           TEXT         NOT NULL DEFAULT '',      -- 一句话摘要（列表页直接展示）
+    empty             BOOLEAN      NOT NULL DEFAULT false,   -- 零记录周仍生成，true 且正文固定「本周没有学习记录」
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
+
+    -- 幂等兜底：同一 user_id + week_start 只生成一份（定时/补生成并发也不会重复）
+    UNIQUE (user_id, week_start)
+);
+
+COMMENT ON TABLE  weekly_report              IS '学习周报（1.4.3 补建）；每周日 22:00 定时生成 + 读取时幂等补生成；零记录周也生成 empty=true';
+COMMENT ON COLUMN weekly_report.week_start   IS '自然周周一日期（Asia/Shanghai）；同一 user_id 下唯一';
+COMMENT ON COLUMN weekly_report.stats        IS 'JSONB：{papers,pages,durationMs,qaCount,explainCount,keywords[]}，口径见 01 契约 WeekReportStats';
+COMMENT ON COLUMN weekly_report.compare      IS 'JSONB：与上一周同指标百分比变化 {papers,pages,durationMs}；上周无数据为空';
+COMMENT ON COLUMN weekly_report.empty        IS '零记录周仍生成，true；正文固定「本周没有学习记录」';
+
+
+-- ============================================================================
 -- updated_at 自动维护（papers / annotation 各一个触发器）
 -- 避免每个人 UPDATE 时忘了写 updated_at
 -- ============================================================================
@@ -461,7 +495,7 @@ CREATE TRIGGER trg_annotation_updated_at
 --
 -- 5) 1.4.0（RC）新增的表与列都在
 --    SELECT tablename FROM pg_tables
---     WHERE tablename IN ('knowledge_base','reading_event','qa_record','explain_record','chunk_block');
+--     WHERE tablename IN ('knowledge_base','reading_event','qa_record','explain_record','chunk_block','weekly_report');
 --    SELECT column_name FROM information_schema.columns
 --     WHERE table_name = 'papers' AND column_name = 'kb_id';
 --    SELECT column_name FROM information_schema.columns
@@ -469,4 +503,5 @@ CREATE TRIGGER trg_annotation_updated_at
 --
 -- 6) 存量库补列（幂等，别用 down -v）
 --    docker compose exec -T postgres psql -U papermind -d papermind < scripts/migrate-rc-1.4.0.sql
---    该脚本已含 1.4.0 全部新增：四表 + papers.kb_id + chunk_block（#166 冻结当天补上最后一节）。
+--    该脚本已含 1.4.0 全部新增：四表 + papers.kb_id + chunk_block（#166 冻结当天补上最后一节）
+--    + 1.4.3 新增的 weekly_report（第 9 节；1.4.0 漏写的周报表）

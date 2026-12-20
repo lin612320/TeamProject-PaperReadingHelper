@@ -1,11 +1,13 @@
 <script setup>
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { getPaper, askQuestion, explainText } from '../api/papers'
+import { getPaper, getPaperPages, askQuestion, explainText } from '../api/papers'
 import { useSettings } from '../composables/useSettings'
 import { useAuth } from '../composables/useAuth'
+import { useReadingHeartbeat } from '../composables/useReadingHeartbeat'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import PomodoroTimer from '../components/PomodoroTimer.vue'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -13,7 +15,7 @@ const route = useRoute()
 const { settings, isConfigured } = useSettings()
 const { auth } = useAuth()
 const paperId = Number(route.params.paperId)
-
+const heartbeat = useReadingHeartbeat()
 
 const PDF_API_BASE = import.meta.env.VITE_API_BASE || ''
 const FALLBACK_SAMPLE = '/sample.pdf'
@@ -56,6 +58,19 @@ const pageCount = ref(0)
 const renderedPages = ref(0)
 const scale = ref(1.4)
 const pdfDoc = shallowRef(null)
+const pageGeometry = new Map()
+
+// #158：接口和 PDF.js 都以旋转后的可视页为准。旧服务或样本缺少元数据时使用 PDF 自身尺寸。
+function pageViewport(page) {
+  const meta = pageGeometry.get(page.pageNumber)
+  const viewport = page.getViewport({ scale: scale.value })
+  if (meta && (meta.pageRotate !== viewport.rotation ||
+      Math.abs(meta.pageWidth - viewport.width / viewport.scale) > 0.01 ||
+      Math.abs(meta.pageHeight - viewport.height / viewport.scale) > 0.01)) {
+    pageGeometry.delete(page.pageNumber)
+  }
+  return viewport
+}
 let renderTasks = []
 
 // ===== #60 渲染调度 =====
@@ -132,7 +147,7 @@ async function renderPage(pageNumber, epoch = renderEpoch) {
     const page = await pdfDoc.value.getPage(pageNumber)
     if (epoch !== renderEpoch) return false
 
-    const viewport = page.getViewport({ scale: scale.value })
+    const viewport = pageViewport(page)
     canvas.width = Math.floor(viewport.width)
     canvas.height = Math.floor(viewport.height)
     clearStaleLayout(canvas)
@@ -171,7 +186,7 @@ async function ensureTextLayer(pageNumber, epoch = renderEpoch) {
 
   const page = await pdfDoc.value.getPage(pageNumber)
   if (epoch !== renderEpoch) return
-  const viewport = page.getViewport({ scale: scale.value })
+  const viewport = pageViewport(page)
   const textContent = await page.getTextContent()
   if (epoch !== renderEpoch) return
 
@@ -188,11 +203,11 @@ async function ensureTextLayer(pageNumber, epoch = renderEpoch) {
   pageTextLayerScale.set(pageNumber, scale.value)
 
   // canvas 可能被 max-width:100% 缩放，让 text layer 跟随显示尺寸
-  const { pageWidth } = viewport.rawDims
+  const meta = pageGeometry.get(pageNumber)
+  const pageWidth = meta?.pageWidth ?? viewport.width / viewport.scale
+  textLayerEl.style.setProperty('--total-scale-factor', canvas.clientWidth / pageWidth)
+  alignRotatedCitation(pageNumber)
   requestAnimationFrame(() => {
-    // 用 clientWidth（不含 border），避免边框导致的偏移
-    const displayScale = canvas.clientWidth / pageWidth
-    textLayerEl.style.setProperty('--total-scale-factor', displayScale)
     if (pageNumber === currentPage.value) updateColumn()
   })
 }
@@ -291,7 +306,7 @@ async function renderAllPages({ resetProgress = true } = {}) {
       const page = await pdfDoc.value.getPage(pageNumber)
       if (epoch !== renderEpoch) return
 
-      const viewport = page.getViewport({ scale: scale.value })
+      const viewport = pageViewport(page)
       const context = canvas.getContext('2d')
       canvas.width = Math.floor(viewport.width)
       canvas.height = Math.floor(viewport.height)
@@ -318,7 +333,6 @@ async function renderAllPages({ resetProgress = true } = {}) {
   }
 }
 
-// #61：拉一次轻量 chunk 列表，按页缓存，供滚动时判定当前栏
 async function loadDocument() {
   // 切换文档时作废一切在跑的渲染任务
   renderEpoch += 1
@@ -340,11 +354,26 @@ async function loadDocument() {
   currentColumn.value = ''
   clearCitationHighlight()
 
-  // #61：并行拉 chunk 列表；失败只降级，不阻塞阅读
-  // #61: text-layer approximation; do not request backend chunks.
-
+  pageGeometry.clear()
+  const epoch = renderEpoch
   try {
-    pdfDoc.value = await openDocument()
+    const [doc, pages] = await Promise.all([
+      openDocument(),
+      getPaperPages(paperId).catch(() => []),
+    ])
+    if (epoch !== renderEpoch) {
+      doc.destroy()
+      return
+    }
+    if (!usingSample.value && Array.isArray(pages)) {
+      for (const item of pages) {
+        if ([0, 90, 180, 270].includes(item?.pageRotate) &&
+            item.pageWidth > 0 && item.pageHeight > 0) {
+          pageGeometry.set(item.page, item)
+        }
+      }
+    }
+    pdfDoc.value = doc
     pageCount.value = pdfDoc.value.numPages
     await nextTick()
     await renderAllPages()
@@ -574,6 +603,53 @@ function citationBoxStyle(cite) {
   }
 }
 
+// 旋转后的双栏可能沿 X 或 Y 分隔。仅在原框跨中线且原文唯一命中时收窄，
+// 不对已经归一化的可视坐标再次旋转，也不按中线硬裁剪。
+function alignRotatedCitation(pageNumber) {
+  const highlight = citationHighlight.value
+  if (highlight?.page !== pageNumber || pageTextLayerScale.get(pageNumber) !== scale.value) return
+  const layer = textLayerEls.get(pageNumber)
+  if (!layer || !['90', '270'].includes(layer.dataset.mainRotation)) return
+
+  const cite = highlight.cite
+  const crossesX = cite.bboxX0 < 0.5 && cite.bboxX1 > 0.5
+  const crossesY = cite.bboxY0 < 0.5 && cite.bboxY1 > 0.5
+  const snippet = cite.snippet?.replace(/\s/g, '')
+  if ((!crossesX && !crossesY) || !snippet) return
+
+  const spans = Array.from(layer.querySelectorAll('span:not(.markedContent)'))
+  const lines = spans.map(span => span.textContent.replace(/\s/g, ''))
+  const text = lines.join('')
+  let start = text.indexOf(snippet)
+  if (start < 0) return
+  if (start !== text.lastIndexOf(snippet)) {
+    // 两栏有相同句子时，保留原文换行信息再匹配一次。
+    const wrapped = lines.filter(Boolean).join('\n')
+    const original = cite.snippet.trim().split(/\r?\n/).map(line => line.replace(/\s/g, '')).join('\n')
+    const index = wrapped.indexOf(original)
+    if (index < 0 || index !== wrapped.lastIndexOf(original)) return
+    start = wrapped.slice(0, index).replace(/\n/g, '').length
+  }
+
+  const page = layer.getBoundingClientRect()
+  if (!page.width || !page.height) return
+  const bounds = { bboxX0: 1, bboxY0: 1, bboxX1: 0, bboxY1: 0 }
+  let offset = 0
+  for (const [i, line] of lines.entries()) {
+    if (offset >= start + snippet.length) break
+    offset += line.length
+    if (!line || offset <= start) continue
+    const rect = spans[i].getBoundingClientRect()
+    bounds.bboxX0 = Math.min(bounds.bboxX0, (rect.left - page.left) / page.width)
+    bounds.bboxY0 = Math.min(bounds.bboxY0, (rect.top - page.top) / page.height)
+    bounds.bboxX1 = Math.max(bounds.bboxX1, (rect.right - page.left) / page.width)
+    bounds.bboxY1 = Math.max(bounds.bboxY1, (rect.bottom - page.top) / page.height)
+  }
+  const withinColumn = (crossesX && (bounds.bboxX1 <= 0.5 || bounds.bboxX0 >= 0.5)) ||
+    (crossesY && (bounds.bboxY1 <= 0.5 || bounds.bboxY0 >= 0.5))
+  if (withinColumn) highlight.style = citationBoxStyle(bounds) ?? highlight.style
+}
+
 function clearCitationHighlight() {
   clearTimeout(citationHighlightTimer)
   citationHighlightTimer = 0
@@ -601,11 +677,13 @@ function jumpToCitation(cite) {
   if (style) {
     citationHighlight.value = {
       page: target,
+      cite,
       style,
       // precise = 单栏细框；block = 双栏/复杂版面的整段框，用虚线区分
       mode: cite.bboxMode === 'block' ? 'block' : 'precise',
       key: ++citationHighlightSeq,
     }
+    alignRotatedCitation(target)
     citationHighlightTimer = setTimeout(() => {
       citationHighlight.value = null
     }, 2800)
@@ -636,7 +714,9 @@ function jumpToCitation(cite) {
 
   // 3) 目标页可能还没画/处于待重绘：异步补画，不阻塞已画出的框
   if (!pdfLoading.value && !zooming.value) {
-    renderPage(target).catch(() => {
+    const epoch = renderEpoch
+    const ready = isPageStale(target) ? renderPage(target, epoch) : Promise.resolve()
+    ready.then(() => ensureTextLayer(target, epoch)).catch(() => {
       // 补画失败不影响已显示的高亮框
     })
   }
@@ -715,6 +795,8 @@ async function flushZoom() {
 
 watch(currentPage, (page) => {
   if (!editingPage.value) pageInput.value = page
+  // #156 翻页 / 滚出该页：结算上一页停留时长，并开始计当前页
+  heartbeat.onPage(page, Number(route.params.paperId))
 })
 
 // P3: Q&A 侧栏
@@ -1000,10 +1082,20 @@ function handleDocumentMouseUp(e) {
   nextTick(() => handleSelection())
 }
 
+// #156 页面隐藏：结算当前页并重置计时起点（隐藏期不计入停留）
+function handleVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    heartbeat.onHide()
+  }
+}
+
 onMounted(async () => {
   await loadPaper()
   await loadDocument()
   document.addEventListener('mouseup', handleDocumentMouseUp)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  // #156 文档就绪后开始计当前页停留（watch 非 immediate，初始页需手动启动）
+  heartbeat.onPage(currentPage.value, Number(route.params.paperId))
   if (route.query.focus === 'qa') {
     nextTick(() => {
       questionInput.value?.focus()
@@ -1017,12 +1109,18 @@ watch(
     if (route.name === 'reader') {
       loadPaper()
       loadDocument()
+      // #156 切换文献：结算旧文献当前页，并从新文献第 1 页重新计时
+      heartbeat.onPage(1, Number(route.params.paperId))
     }
   }
 )
 
 onBeforeUnmount(() => {
+  renderEpoch++
   document.removeEventListener('mouseup', handleDocumentMouseUp)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  // #156 离开阅读页：结算最后一页
+  heartbeat.onUnmount()
   if (scrollRafId) {
     cancelAnimationFrame(scrollRafId)
     scrollRafId = 0
@@ -1393,6 +1491,8 @@ onBeforeUnmount(() => {
             </div>
           </aside>
         </div>
+
+        <PomodoroTimer />
       </div>
     </div>
   </div>
@@ -1428,6 +1528,7 @@ onBeforeUnmount(() => {
 }
 
 .reader-frame {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -1779,6 +1880,20 @@ onBeforeUnmount(() => {
   --total-scale-factor: 1;
   --scale-round-x: 1px;
   --scale-round-y: 1px;
+  transform-origin: top left;
+}
+
+/* PDF.js 文字层内部仍以原始页为坐标系，旋转后与画布的左上角对齐。 */
+.text-layer[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+
+.text-layer[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+
+.text-layer[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
 }
 
 .text-layer :deep(span) {

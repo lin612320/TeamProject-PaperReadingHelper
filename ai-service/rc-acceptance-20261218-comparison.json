@@ -1,0 +1,221 @@
+{
+  "cases": [
+    {
+      "id": "O01",
+      "paperId": 1,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "before": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      },
+      "after": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      }
+    },
+    {
+      "id": "O02",
+      "paperId": 2,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "before": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      },
+      "after": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      }
+    },
+    {
+      "id": "O03",
+      "paperId": 3,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "before": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      },
+      "after": {
+        "status": "ok",
+        "answered": false,
+        "citationCount": 0,
+        "negativePassed": null
+      }
+    },
+    {
+      "id": "O04",
+      "paperId": 4,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "before": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      },
+      "after": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      }
+    },
+    {
+      "id": "O05",
+      "paperId": 5,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "before": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      },
+      "after": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      }
+    },
+    {
+      "id": "O06",
+      "paperId": 6,
+      "question": "这篇文献讲了什么？",
+      "kind": "overview",
+      "before": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      },
+      "after": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      }
+    },
+    {
+      "id": "O07",
+      "paperId": 1,
+      "question": "这篇论文主要解决什么问题？",
+      "kind": "overview",
+      "before": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      },
+      "after": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      }
+    },
+    {
+      "id": "O08",
+      "paperId": 2,
+      "question": "概括这篇论文的主要贡献。",
+      "kind": "overview",
+      "before": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      },
+      "after": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      }
+    },
+    {
+      "id": "O09",
+      "paperId": 3,
+      "question": "总结这篇论文的核心方法。",
+      "kind": "overview",
+      "before": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      },
+      "after": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      }
+    },
+    {
+      "id": "O10",
+      "paperId": 4,
+      "question": "这篇论文的主要结论是什么？",
+      "kind": "overview",
+      "before": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      },
+      "after": {
+        "status": "ok",
+        "answered": true,
+        "citationCount": 3,
+        "negativePassed": null
+      }
+    },
+    {
+      "id": "N01",
+      "paperId": 5,
+      "question": "这篇论文介绍了如何烹饪红烧肉吗？",
+      "kind": "negative",
+      "before": {
+        "status": "ok",
+        "answered": false,
+        "citationCount": 0,
+        "negativePassed": true
+      },
+      "after": {
+        "status": "ok",
+        "answered": false,
+        "citationCount": 0,
+        "negativePassed": true
+      }
+    },
+    {
+      "id": "N02",
+      "paperId": 6,
+      "question": "这篇论文研究火星土壤的铁含量吗？",
+      "kind": "negative",
+      "before": {
+        "status": "ok",
+        "answered": false,
+        "citationCount": 0,
+        "negativePassed": true
+      },
+      "after": {
+        "status": "ok",
+        "answered": false,
+        "citationCount": 0,
+        "negativePassed": true
+      }
+    }
+  ],
+  "note": "作答与引用数量不是正确性判定；请人工核验答案和引用。"
+}

@@ -97,11 +97,11 @@ export function getParseFailureInfo(parseError) {
 }
 
 // 统一处理后端返回结果
-async function request(url) {
+async function request(url, signal) {
   let response
   let result
   try {
-    response = await fetch(`${API_BASE}${url}`, { headers: authHeaders() })
+    response = await fetch(`${API_BASE}${url}`, { headers: authHeaders(), signal })
     result = await response.json().catch(() => null)
   } catch (error) {
     throw formatApiError(error)
@@ -113,6 +113,58 @@ async function request(url) {
   }
 
   return result.data
+}
+
+export const learningRecords = {
+  calendar: (from, to) => request(`/api/stats/calendar?from=${from}&to=${to}`),
+  day: date => request(`/api/stats/day?date=${date}`),
+  weekly: () => request('/api/weekly?limit=52'),
+  report: id => request(`/api/weekly/${encodeURIComponent(id)}`),}
+// #156 阅读心跳：离开某页时上报该页停留时长 { paperId, page, durationMs }。
+// 契约 1.4.0：失败静默重试一次，不弹错、不打断阅读。
+// 所以本函数 fire-and-forget：断网 / 5xx 重试一次，其余（400/401/404）一律吞掉，
+// 仅在控制台留调试日志，绝不向调用方抛错，也不触发登出跳转（避免后台上报打断阅读）。
+export function reportHeartbeat(paperId, page, durationMs) {
+  const url = `${API_BASE}/api/reading/heartbeat`
+  const body = JSON.stringify({ paperId, page, durationMs })
+
+  async function send() {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body,
+    })
+  }
+
+  async function run() {
+    let res
+    try {
+      res = await send()
+    } catch {
+      // 断网 / 后端未起：静默重试一次
+      try {
+        res = await send()
+      } catch {
+        console.debug('[heartbeat] 上报失败（网络），已忽略')
+        return
+      }
+    }
+    if (res.status >= 500) {
+      // 服务端临时不可用：再试一次，仍失败则忽略
+      try {
+        await send()
+      } catch {
+        // 忽略
+      }
+      return
+    }
+    // 200 / 400 参数 / 401 失效 / 404 越权：都静默，不打断阅读
+    if (!res.ok) {
+      console.debug(`[heartbeat] 上报返回 ${res.status}，已忽略`)
+    }
+  }
+
+  run()
 }
 
 // 获取文献列表
@@ -127,6 +179,11 @@ export async function getPapers(page = 1, size = 20) {
 // 获取单篇文献详情，用于查询解析状态
 export async function getPaper(paperId) {
   return request(`/api/papers/${encodeURIComponent(paperId)}`)
+}
+
+export async function getPaperPages(paperId) {
+  const data = await request(`/api/papers/${encodeURIComponent(paperId)}/pages`, AbortSignal.timeout(3000))
+  return data?.items ?? []
 }
 
 // 上传 PDF 文献（支持上传进度回调）
@@ -231,19 +288,23 @@ export async function askQuestion(paperId, question, aiConfig = null) {
 
 // 关键词检索外部学术库
 // source 默认 arxiv；返回 { items, total, degraded, cached }
-export async function searchPapers(keyword, source = 'arxiv', page = 1, size = 10) {
+export async function searchPapers(keyword, source = 'arxiv', page = 1, size = 10, year = null) {
   const params = new URLSearchParams({
     keyword,
     source,
     page: String(page),
     size: String(size),
   })
+  if (year !== null && year !== undefined && year !== '') {
+    params.set('year', String(year))
+  }
 
   const data = await request(`/api/search?${params.toString()}`)
 
   return {
     items: data?.items ?? [],
-    total: data?.total ?? 0,
+    total: data?.total ?? null,
+    totals: data?.totals ?? null,
     degraded: data?.degraded === true,
     cached: data?.cached === true,
   }

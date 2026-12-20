@@ -8,7 +8,7 @@ import time
 from app.services.pdf_extractor import extract_blocks
 from app.services.chunker import build_chunks
 from app.services.embedder import embed_texts
-from app.db.chunks import save_chunks
+from app.db.chunks import MissingChunkBlockTableError, save_chunks
 
 class IngestError(Exception):
     """PDF解析异常处理类
@@ -46,7 +46,7 @@ def ingest_paper(paper_id, file_path):
         raise IngestError("NOT_PDF", "无法解析该文件，可能不是合法 PDF")
 
     # 切片
-    chunks = build_chunks(blocks)
+    chunks = build_chunks(blocks, include_blocks=True)
     if len(chunks) == 0:
         raise IngestError("NOT_PDF", "PDF 中没有可用的文字")
 
@@ -60,7 +60,10 @@ def ingest_paper(paper_id, file_path):
         raise IngestError("EMBEDDING_FAILED", "向量化失败: " + str(e))
 
     # 入库
-    chunk_count = save_chunks(paper_id, chunks, vectors)
+    try:
+        chunk_count = save_chunks(paper_id, chunks, vectors)
+    except MissingChunkBlockTableError as e:
+        raise IngestError("INTERNAL_ERROR", str(e)) from e
     elapsed_ms = int((time.time() - start) * 1000)
     return {
         "paperId": paper_id,
