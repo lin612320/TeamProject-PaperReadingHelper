@@ -1,205 +1,235 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-// #114 先接假数据：#105 埋点 / 真接口就绪后，把这一行的导入换成 api 文件即可，
-// 数据形状（stats / calendar / wordCloud / weeklyReports）保持一致，下方逻辑不动。
-import { fetchLearningRecord } from '../mock/learningRecord'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { learningRecords } from '../api/papers'
 
+// 统计口径为上海自然日。日期键按 UTC 做整日加减，避免浏览器时区影响周界。
+const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
+function shift(date, days) {
+  const value = new Date(date)
+  value.setUTCDate(value.getUTCDate() + days)
+  return value.toISOString().slice(0, 10)
+}
+
+function weekStart(date) {
+  return shift(date, -((new Date(date).getUTCDay() + 6) % 7))
+}
+
+const monday = weekStart(today)
+const from = shift(today, -364)
+const preview = import.meta.env.DEV && new URLSearchParams(location.search).get('demo')
+let api = learningRecords
 const loading = ref(true)
-const stats = ref({ paperCount: 0, pageCount: 0, durationMinutes: 0, activeDays: 0 })
-const calendar = ref([])
-const wordCloud = ref([])
-const weeklyReports = ref([])
+const days = ref(new Map())
+const calendarError = ref(false)
+const calendarEl = ref(null)
+const selected = ref('')
+const reports = ref([])
+const listError = ref(false)
+const weekIndex = ref(0)
+const weeks = computed(() => {
+  const first = weekStart(from)
+  const columns = []
+  for (let date = first; date <= today; date = shift(date, 7)) {
+    const dates = Array.from({ length: 7 }, (_, i) => shift(date, i))
+    const month = dates.find(d => d >= from && d <= today && d.endsWith('-01'))
+    columns.push({ dates, label: month ? Number(month.slice(5, 7)) + '月' : '' })
+  }
+  return columns
+})
+
+function duration(ms) {
+  if (ms == null) return '—'
+  if (ms < 60000) return Math.floor(ms / 1000) + ' 秒'
+  const minutes = Math.floor(ms / 60000)
+  const hours = Math.floor(minutes / 60)
+  if (!hours) return minutes + ' 分钟'
+  return hours + ' 小时' + (minutes % 60 ? ' ' + minutes % 60 + ' 分' : '')
+}
+
+// 同一张日历按实际时长排名分四档，零时长单独一档，相同时长始终同色。
+const levels = computed(() => {
+  const times = [...new Set(Array.from(days.value.values(), day => day.durationMs))]
+    .filter(ms => ms > 0).sort((a, b) => a - b)
+  return new Map(times.map((ms, i) => [ms, 1 + Math.round(3 * i / Math.max(1, times.length - 1))]))
+})
+
+const periods = computed(() => {
+  const published = new Map(reports.value.map(item => [item.weekStart, item]))
+  const result = []
+  // 未发布的周次也能从日历回看。仅汇总日历覆盖完整的自然周。
+  for (let date = monday; result.length < 53; date = shift(date, -7)) {
+    if (!published.has(date) && (calendarError.value || date < from) && date !== monday) break
+    result.push(published.get(date) ?? { weekStart: date })
+  }
+  return result
+})
+const period = computed(() => periods.value[weekIndex.value])
+const hasRecords = computed(() => days.value.size || reports.value.some(item => !item.empty))
+
+async function load() {
+  loading.value = true
+  weekIndex.value = 0
+  selected.value = ''
+  const [calendar, weekly] = await Promise.allSettled([api.calendar(from, today), api.weekly()])
+  calendarError.value = calendar.status === 'rejected'
+  listError.value = weekly.status === 'rejected'
+  const items = calendar.value?.items ?? []
+  days.value = new Map(items.filter(day => day.durationMs > 0).map(day => [day.date, day]))
+  reports.value = weekly.value?.items ?? []
+  loading.value = false
+  await nextTick()
+  if (calendarEl.value) calendarEl.value.scrollLeft = calendarEl.value.scrollWidth
+}
 
 onMounted(async () => {
-  try {
-    const data = await fetchLearningRecord()
-    stats.value = data.stats
-    calendar.value = data.calendar
-    wordCloud.value = data.wordCloud
-    weeklyReports.value = data.weeklyReports
-  } finally {
-    loading.value = false
+  if (preview) {
+    const { previewRecords } = await import('../mock/learningRecord')
+    api = previewRecords(today, monday, shift, preview === 'empty')
   }
+  await load()
 })
 
-// 累计时长：分钟 → 「X 小时 Y 分」
-const durationText = computed(() => {
-  const m = stats.value.durationMinutes || 0
-  const h = Math.floor(m / 60)
-  const rest = m % 60
-  if (h && rest) return `${h} 小时 ${rest} 分`
-  if (h) return `${h} 小时`
-  return `${rest} 分钟`
-})
-
-// ---------- 阅读日历：按周分列（周日起始），每列 7 格 ----------
-const MONTH_NAMES = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']
-// 左侧星期标签：行序为 日一二三四五六，仅在 一/三/五 显示
-const WEEK_ROW_LABELS = ['', '一', '', '三', '', '五', '']
-
-const weeks = computed(() => {
-  const cols = []
-  for (let i = 0; i < calendar.value.length; i += 7) {
-    cols.push(calendar.value.slice(i, i + 7))
-  }
-  return cols
-})
-
-// 顶部月份标签：某列所在月与前一列不同时显示月名，对齐到该列
-const monthLabels = computed(() => {
-  return weeks.value.map((week, idx) => {
-    if (!week.length) return ''
-    const m = new Date(week[0].date).getMonth()
-    if (idx === 0) return MONTH_NAMES[m]
-    const prev = weeks.value[idx - 1]
-    if (!prev.length) return ''
-    const pm = new Date(prev[0].date).getMonth()
-    return m !== pm ? MONTH_NAMES[m] : ''
+// 切换日期或周次时，丢弃上一请求的迟到结果。
+function useDetail(key, fetchDetail) {
+  const state = ref({})
+  const retry = ref(0)
+  watch([key, retry], async ([value], _, onCleanup) => {
+    if (!value) return
+    let active = true
+    onCleanup(() => { active = false })
+    state.value = { loading: true }
+    try {
+      const data = await fetchDetail(value)
+      if (active) state.value = { data }
+    } catch {
+      if (active) state.value = { error: true }
+    }
   })
-})
-
-// 5 档色阶：0 空 / 1 浅 / 2 / 3 / 4 深
-function levelOf(count) {
-  if (!count) return 0
-  if (count === 1) return 1
-  if (count <= 3) return 2
-  if (count <= 6) return 3
-  return 4
+  return { state, reload: () => retry.value++ }
 }
 
-function cellTitle(day) {
-  return `${day.date} · 阅读 ${day.count} 篇`
-}
-
-// ---------- 词云：字号与频次正相关 ----------
-const WC_COLORS = ['#b23a2a', '#2f6b4f', '#2b5b8c', '#b8860b', '#6a3d9a', '#0d7377', '#a0450e']
-
-const wcBounds = computed(() => {
-  const ws = wordCloud.value.map((w) => w.weight)
-  return { min: Math.min(...ws), max: Math.max(...ws) }
-})
-
-function wcStyle(item, idx) {
-  const { min, max } = wcBounds.value
-  const t = max === min ? 0.5 : (item.weight - min) / (max - min)
-  const size = 12 + t * 32 // 12px – 44px
-  const hash = item.text.split('').reduce((a, c) => a + c.charCodeAt(0), 0)
-  const angles = [0, 0, 0, 0, -8, 8, -12, 12]
-  return {
-    fontSize: `${size.toFixed(1)}px`,
-    color: WC_COLORS[idx % WC_COLORS.length],
-    transform: `rotate(${angles[hash % angles.length]}deg)`,
-    fontWeight: 500 + Math.round(t * 300),
+const { state: detail, reload: retryDay } = useDetail(selected, date => api.day(date))
+const activePeriod = computed(() => loading.value || !hasRecords.value ? null : period.value)
+const { state: report, reload: retryWeek } = useDetail(activePeriod, async item => {
+  if (item.empty) return { empty: true }
+  if (item.id != null) return api.report(item.id)
+  // 缺少周报时，按每篇在这一周累计满 60 秒去重。日历无法推算问答次数。
+  if (calendarError.value) throw new Error('日历不可用')
+  const end = shift(item.weekStart, 7)
+  const current = [...days.value.values()].filter(day => day.date >= item.weekStart && day.date < end)
+  if (!current.length) return { noReading: true }
+  const totals = new Map()
+  const details = await Promise.all(current.map(day => api.day(day.date)))
+  for (const day of details) {
+    for (const paper of day.items) {
+      totals.set(paper.paperId, (totals.get(paper.paperId) ?? 0) + paper.durationMs)
+    }
   }
-}
+  return { stats: {
+    papers: [...totals.values()].filter(ms => ms >= 60000).length,
+    durationMs: current.reduce((sum, day) => sum + day.durationMs, 0),
+  } }
+})
 </script>
 
 <template>
   <main class="records-page">
     <div class="container">
       <div class="section-head">
-        <div>
-          <p class="eyebrow">04 / Records</p>
-          <h2 class="section-title">学习记录</h2>
-          <p class="section-sub">你的阅读轨迹 · 数据为演示占位，真接口接入后自动替换</p>
-        </div>
+        <h2 class="section-title">学习记录</h2>
+        <span v-if="preview" class="panel-sub">开发预览 · 模拟数据</span>
       </div>
 
-      <!-- 统计卡：累计篇数 / 页数 / 时长 -->
-      <section class="stats-grid">
-        <article class="stat-card">
-          <span class="stat-num">{{ stats.paperCount }}</span>
-          <span class="stat-unit">篇</span>
-          <p class="stat-label">累计阅读论文</p>
-        </article>
-        <article class="stat-card">
-          <span class="stat-num">{{ stats.pageCount }}</span>
-          <span class="stat-unit">页</span>
-          <p class="stat-label">累计阅读页数</p>
-        </article>
-        <article class="stat-card">
-          <span class="stat-num">{{ durationText }}</span>
-          <p class="stat-label">累计阅读时长</p>
-        </article>
-      </section>
-
-      <!-- 阅读日历：月×日热力图 + 5 档图例 -->
-      <section class="panel">
-        <div class="panel-head">
-          <h3 class="panel-title">阅读日历</h3>
-          <span class="panel-sub">近一年每日阅读篇数</span>
-        </div>
-
-        <div v-if="loading" class="state-card">正在加载…</div>
-        <div v-else class="cal">
-          <div class="cal-layout">
-            <div class="cal-corner" aria-hidden="true"></div>
-            <div class="cal-months" aria-hidden="true">
-              <span v-for="(label, i) in monthLabels" :key="i">{{ label }}</span>
+      <div v-if="loading" class="state-card" role="status">正在加载学习记录…</div>
+      <div v-else-if="!hasRecords && calendarError" class="state-card is-error" role="alert">
+        <h2>学习记录暂时无法加载</h2>
+        <button class="btn btn-ghost" @click="load">重新加载</button>
+      </div>
+      <div v-else-if="!hasRecords" class="state-card">
+        <h2>还没有学习记录</h2>
+        <RouterLink class="btn btn-primary" to="/library">去读一篇论文</RouterLink>
+      </div>
+      <template v-else>
+        <section class="panel" aria-label="阅读周报">
+          <div class="panel-head">
+            <h3 class="panel-title">阅读周报</h3>
+            <div class="week-nav">
+              <button class="btn btn-ghost btn-sm" :disabled="weekIndex >= periods.length - 1" @click="weekIndex++">上一周</button>
+              <button class="btn btn-ghost btn-sm" :disabled="!weekIndex" @click="weekIndex--">下一周</button>
+              <button v-if="weekIndex" class="return-link" @click="weekIndex = 0">回到本周</button>
             </div>
-            <div class="cal-y" aria-hidden="true">
-              <span v-for="(label, i) in WEEK_ROW_LABELS" :key="i">{{ label }}</span>
-            </div>
-            <div class="cal-grid" role="img" aria-label="阅读热力图">
-              <div v-for="(week, wi) in weeks" :key="wi" class="cal-week">
-                <div
-                  v-for="(day, di) in week"
-                  :key="day.date"
-                  class="cal-cell"
-                  :class="`cal-l${levelOf(day.count)}`"
-                  :title="cellTitle(day)"
-                ></div>
-                <template v-for="n in 7 - week.length" :key="`pad-${n}`">
-                  <div class="cal-cell cal-pad" aria-hidden="true"></div>
+          </div>
+          <p class="range">{{ weekIndex ? '历史周报' : '本周' }} · {{ period.weekStart }} 至 {{ shift(period.weekStart, 6) }}</p>
+          <div aria-live="polite">
+            <p v-if="report.loading">正在加载周报…</p>
+            <p v-else-if="report.error">周报加载失败 <button class="return-link" @click="retryWeek">重试</button></p>
+            <p v-else-if="report.data?.empty">本周没有学习记录</p>
+            <p v-else-if="report.data?.noReading">这一周没有阅读记录</p>
+            <template v-else-if="report.data?.stats">
+              <div class="stats-grid">
+                <article class="stat-card">
+                  <p class="stat-label">阅读论文（篇）</p>
+                  <span class="stat-num">{{ report.data.stats.papers ?? '—' }}</span>
+                </article>
+                <article class="stat-card">
+                  <p class="stat-label">阅读时长</p>
+                  <span class="stat-num">{{ duration(report.data.stats.durationMs) }}</span>
+                </article>
+                <article class="stat-card">
+                  <p class="stat-label">问答次数</p>
+                  <span class="stat-num">{{ report.data.stats.qaCount ?? '—' }}</span>
+                </article>
+              </div>
+              <p v-if="report.data.stats.qaCount == null" class="note">阅读数据来自日历，问答次数暂不可用。</p>
+            </template>
+          </div>
+          <p v-if="listError" class="note">暂时无法获取正式周报 <button class="return-link" @click="load">重试</button></p>
+        </section>
+
+        <section class="panel" aria-label="阅读日历">
+          <div class="panel-head">
+            <h3 class="panel-title">阅读日历</h3>
+            <span v-if="!calendarError" class="panel-sub">近一年阅读 {{ days.size }} 天</span>
+          </div>
+          <p v-if="calendarError">日历加载失败 <button class="return-link" @click="load">重试</button></p>
+          <RouterLink v-else-if="!days.size" class="return-link" to="/library">去读一篇论文</RouterLink>
+          <template v-else>
+            <div ref="calendarEl" class="cal-layout">
+              <div class="cal-y" aria-hidden="true">
+                <span v-for="(label, index) in ['一','','三','','五','','日']" :key="index">{{ label }}</span>
+              </div>
+              <div v-for="week in weeks" :key="week.dates[0]" class="cal-week">
+                <span class="month">{{ week.label }}</span>
+                <template v-for="date in week.dates" :key="date">
+                  <button v-if="days.has(date)" class="cal-cell"
+                    :class="'cal-l' + levels.get(days.get(date).durationMs)"
+                    :title="date + ' · ' + duration(days.get(date).durationMs)"
+                    :aria-label="date + ' 阅读 ' + duration(days.get(date).durationMs)"
+                    :aria-pressed="selected === date"
+                    @click="selected = selected === date ? '' : date"></button>
+                  <i v-else class="cal-cell" :class="{ 'cal-l0': date >= from && date <= today }"></i>
                 </template>
               </div>
             </div>
-          </div>
-
-          <div class="cal-legend">
-            <span>少</span>
-            <i class="cal-box cal-l0"></i>
-            <i class="cal-box cal-l1"></i>
-            <i class="cal-box cal-l2"></i>
-            <i class="cal-box cal-l3"></i>
-            <i class="cal-box cal-l4"></i>
-            <span>多</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- 词云区 -->
-      <section class="panel">
-        <div class="panel-head">
-          <h3 class="panel-title">高频词云</h3>
-          <span class="panel-sub">字号与出现频次正相关</span>
-        </div>
-        <div class="word-cloud">
-          <span
-            v-for="(item, idx) in wordCloud"
-            :key="item.text"
-            class="wc-word"
-            :style="wcStyle(item, idx)"
-            :title="`${item.text} · 出现 ${item.weight} 次`"
-          >{{ item.text }}</span>
-        </div>
-      </section>
-
-      <!-- 周报列表占位 -->
-      <section class="panel">
-        <div class="panel-head">
-          <h3 class="panel-title">学习周报</h3>
-          <span class="panel-sub">周报生成功能开发中，以下为占位</span>
-        </div>
-        <ul v-if="weeklyReports.length" class="report-list">
-          <li v-for="r in weeklyReports" :key="r.week" class="report-item">
-            <span class="report-week">{{ r.week }}</span>
-            <span class="report-meta">阅读 {{ r.papersRead }} 篇</span>
-            <span class="report-highlight">{{ r.highlight }}</span>
-          </li>
-        </ul>
-        <div v-else class="state-card">暂无周报</div>
-      </section>
+            <div class="cal-legend">
+              阅读时间短 <i v-for="n in 5" :key="n" class="cal-box" :class="'cal-l' + (n - 1)"></i> 长
+            </div>
+            <div v-if="selected" class="detail" aria-live="polite">
+              <strong>{{ selected }} · {{ duration(days.get(selected).durationMs) }}</strong>
+              <p v-if="detail.loading">正在加载论文…</p>
+              <p v-else-if="detail.error">论文加载失败 <button class="return-link" @click="retryDay">重试</button></p>
+              <p v-else-if="!detail.data?.items?.length">当天没有论文记录</p>
+              <ul v-else>
+                <li v-for="paper in detail.data.items" :key="paper.paperId">
+                  <span v-if="preview">{{ paper.title }}</span>
+                  <RouterLink v-else :to="{ name: 'reader', params: { paperId: paper.paperId } }">{{ paper.title }}</RouterLink>
+                  <span class="note">{{ paper.pages }} 页 · {{ duration(paper.durationMs) }}</span>
+                </li>
+              </ul>
+            </div>
+          </template>
+        </section>
+      </template>
     </div>
   </main>
 </template>
@@ -214,7 +244,7 @@ function wcStyle(item, idx) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
-  margin-bottom: 28px;
+  margin-top: 16px;
 }
 
 .stat-card {
@@ -235,10 +265,7 @@ function wcStyle(item, idx) {
   color: var(--ink);
 }
 
-.stat-unit {
-  font-size: 12px;
-  color: var(--ink-3);
-}
+
 
 .stat-label {
   margin: 0;
@@ -273,81 +300,44 @@ function wcStyle(item, idx) {
 
 .panel-sub {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.08em;
   color: var(--ink-3);
   text-transform: uppercase;
 }
 
 /* ---------- 阅读日历热力图 ---------- */
+
 .cal-layout {
-  display: grid;
-  grid-template-columns: 22px 1fr;
-  grid-template-rows: auto 1fr;
-  gap: 6px 4px;
-  overflow-x: auto;
-}
-
-.cal-corner {
-  grid-column: 1;
-  grid-row: 1;
-}
-
-.cal-months {
-  grid-column: 2;
-  grid-row: 1;
   display: flex;
   gap: 3px;
-  height: 14px;
+  overflow-x: auto;
+  padding: 4px 10px 8px 4px;
 }
 
-.cal-months span {
-  flex: 0 0 13px;
-  font-size: 9px;
+.cal-week, .cal-y {
+  flex: 1 0 13px;
+  display: grid;
+  grid-template-rows: 18px repeat(7, 1fr);
+  gap: 3px;
+  font-size: 11px;
   color: var(--ink-3);
-  white-space: nowrap;
 }
 
 .cal-y {
-  grid-column: 1;
-  grid-row: 2;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  flex: 0 0 20px;
+  position: sticky;
+  left: 0;
+  background: var(--surface);
 }
 
-.cal-y span {
-  display: flex;
-  align-items: center;
-  height: 13px;
-  font-size: 9px;
-  color: var(--ink-3);
+.cal-y::before { content: ''; }
+.month { width: 0; white-space: nowrap; }
+.cal-cell { width: 100%; aspect-ratio: 1; border-radius: 3px; }
+.cal-cell[aria-pressed="true"], button.cal-cell:hover, button.cal-cell:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
 }
-
-.cal-grid {
-  grid-column: 2;
-  grid-row: 2;
-  display: flex;
-  gap: 3px;
-}
-
-.cal-week {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.cal-cell {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  border-radius: 2px;
-}
-
-.cal-pad {
-  visibility: hidden;
-}
-
 /* 5 档色阶：空 → 浅 → 深 */
 .cal-l0 {
   background: #ece5d8;
@@ -381,83 +371,23 @@ function wcStyle(item, idx) {
   border-radius: 2px;
 }
 
-/* ---------- 词云 ---------- */
-.word-cloud {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px 14px;
-  min-height: 260px;
-  padding: 18px;
-  overflow: hidden;
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius);
-  background: linear-gradient(165deg, #fffdf8, #f7f1e6);
-}
 
-.wc-word {
-  display: inline-block;
-  padding: 2px 3px;
-  white-space: nowrap;
-  line-height: 1.2;
-  cursor: default;
-  transition: opacity var(--dur-1) var(--ease);
-}
+.week-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.return-link, .detail a { color: var(--accent); }
+.return-link:hover, .detail a:hover { text-decoration: underline; }
+.note, .range { color: var(--ink-3); font-size: 13px; }
+.detail { margin-top: 16px; padding-top: 18px; border-top: 1px solid var(--line); }
+.detail ul { list-style: none; padding: 0; margin: 8px 0 0; }
+.detail li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; overflow-wrap: anywhere; }
+.detail .note { flex: none; }
 
-.wc-word:hover {
-  opacity: 0.7;
-}
-
-/* ---------- 周报占位 ---------- */
-.report-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.report-item {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 14px;
-  border: 1px dashed var(--line-2);
-  border-radius: var(--radius);
-  color: var(--ink-3);
-}
-
-.report-week {
-  flex: 0 0 110px;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--ink-2);
-}
-
-.report-meta {
-  flex: 0 0 80px;
-  font-size: 11.5px;
-}
-
-.report-highlight {
-  font-size: 12px;
-  color: var(--ink-3);
-}
-
-/* ---------- 响应式 ---------- */
-@media (max-width: 720px) {
-  .records-page {
-    padding: 36px 0 56px;
-  }
-
-  .stats-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .panel {
-    padding: 18px;
-  }
+@media (max-width: 760px) {
+  .records-page { padding: 24px 0; }
+  .panel { padding: 16px; }
+  .panel-head { flex-wrap: wrap; }
+  .stats-grid { grid-template-columns: 1fr; gap: 8px; }
+  .stat-card { flex-direction: row; align-items: center; justify-content: space-between; padding: 12px; }
+  .stat-num { font-size: 20px; }
+  .detail li { flex-direction: column; gap: 2px; }
 }
 </style>
