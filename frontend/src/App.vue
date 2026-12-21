@@ -63,7 +63,7 @@ watch(
       </div>
     </nav>
 
-    <RouterView />
+    <RouterView :key="route.params.paperId" />
 
     <div class="toast-host" aria-live="polite">
       <div

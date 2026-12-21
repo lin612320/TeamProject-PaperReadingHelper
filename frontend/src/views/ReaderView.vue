@@ -5,6 +5,7 @@ import { getPaper, getPaperPages, askQuestion, explainText } from '../api/papers
 import { useSettings } from '../composables/useSettings'
 import { useAuth } from '../composables/useAuth'
 import { useReadingHeartbeat } from '../composables/useReadingHeartbeat'
+import { useReadingPosition } from '../composables/useReadingPosition'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import PomodoroTimer from '../components/PomodoroTimer.vue'
@@ -75,6 +76,7 @@ let renderTasks = []
 
 // ===== #60 渲染调度 =====
 let renderEpoch = 0
+let disposed = false
 let zoomDebounceTimer = 0
 let pendingZoomDelta = 0
 let lazyRenderTimer = 0
@@ -216,7 +218,6 @@ async function ensureTextLayer(pageNumber, epoch = renderEpoch) {
 const ZOOM_MIN = 0.5 //更改缩放倍率使与#59中的50% 100% 200%档相适应
 const ZOOM_MAX = 2.5
 const ZOOM_STEP = 0.25
-const BASE_SCALE = 1.5 // 自适应宽度时的基准倍率
 
 const scrollContainer = ref(null)
 const pageEls = new Map()
@@ -225,13 +226,16 @@ const pageInput = ref(1)
 const editingPage = ref(false)
 const zooming = ref(false)
 
-// #61：轻量 chunk 列表（按页缓存）与当前栏
+const position = useReadingPosition(paperId, auth.value.user, scrollContainer, canvasEls)
+const { progress } = position
+const returnAnchor = shallowRef(null)
 const currentColumn = ref('')
 
 let scrollRafId = 0
 
-const zoomPercent = computed(() => Math.round(scale.value * 100))
-const zoomedIn = computed(() => scale.value > BASE_SCALE + 1e-6)
+const zoomLevels = computed(() =>
+  [...new Set([0.5, 0.75, 1, 1.25, 1.4, 1.5, 1.75, 2, 2.25, 2.5, scale.value])].sort((a, b) => a - b)
+)
 const canPrev = computed(() => !pdfLoading.value && currentPage.value > 1)
 const canNext = computed(() => !pdfLoading.value && currentPage.value < pageCount.value)
 const canZoomIn = computed(
@@ -376,8 +380,14 @@ async function loadDocument() {
     pdfDoc.value = doc
     pageCount.value = pdfDoc.value.numPages
     await nextTick()
+    const saved = usingSample.value ? null : position.load().catch(() => null)
     await renderAllPages()
-    updateCurrentPage()
+    const anchor = await saved
+    if (doc !== pdfDoc.value) return
+    await nextTick()
+    if (anchor && !scrollContainer.value?.scrollTop) restoreAnchor(scrollContainer.value, anchor)
+    else updateCurrentPage()
+    scheduleVisibleRender()
   } catch (error) {
     const friendly = formatPdfError(error)
     pdfErrorMessage.value = friendly || '无法打开这份 PDF，请稍后重试'
@@ -392,29 +402,44 @@ function pageOffsetTop(el, container) {
   return el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
 }
 
-// 取视口上部 30% 处所在页作为当前页 
+// 无坐标页沿用原来的 30% 锚点。只对实际可见的页面计算段落交集。
 function updateCurrentPage() {
   const container = scrollContainer.value
   const total = pageCount.value
-  if (!container || !total) return
+  if (disposed || !container || !total || pdfLoading.value || zooming.value) return
 
   const anchorY = container.scrollTop + Math.min(container.clientHeight * 0.3, 240)
   let page = 1
+  const visible = []
 
   for (let n = 1; n <= total; n++) {
     const el = pageEls.get(n)
     if (!el) continue
-    if (pageOffsetTop(el, container) <= anchorY) page = n
-    else break
+    const top = pageOffsetTop(el, container)
+    if (top >= container.scrollTop + container.clientHeight) break
+    if (top <= anchorY) page = n
+    if (top + el.offsetHeight > container.scrollTop) visible.push(n)
   }
 
-  currentPage.value = page
+  // 长文档一进入视口就补齐元数据，不等滚动停止后才发请求。
+  const epoch = renderEpoch
+  for (const n of visible) {
+    position.fetchPage(n)?.then(loaded => {
+      if (loaded && epoch === renderEpoch) updateCurrentPage()
+    })
+  }
+  const box = position.update(visible)
+  currentPage.value = box?.page ?? position.pinnedBox()?.page ?? page
   updateColumn()
 }
 
 // #61：当前栏 —— 降级为「x 坐标几何近似」：用文字层文字块相对页面中线的位置
 // 判断左/右栏；单栏页（没有栏间空白）直接不显示，与接入 #61 之前一致。
 function updateColumn() {
+  if (position.current.value) {
+    currentColumn.value = position.columnLabel()
+    return
+  }
   const container = scrollContainer.value
   const pageEl = pageEls.get(currentPage.value)
   const textLayerEl = textLayerEls.get(currentPage.value)
@@ -608,6 +633,7 @@ function citationBoxStyle(cite) {
 function alignRotatedCitation(pageNumber) {
   const highlight = citationHighlight.value
   if (highlight?.page !== pageNumber || pageTextLayerScale.get(pageNumber) !== scale.value) return
+  if (highlight.boxes.length > 1) return
   const layer = textLayerEls.get(pageNumber)
   if (!layer || !['90', '270'].includes(layer.dataset.mainRotation)) return
 
@@ -624,7 +650,9 @@ function alignRotatedCitation(pageNumber) {
   if (start < 0) return
   if (start !== text.lastIndexOf(snippet)) {
     // 两栏有相同句子时，保留原文换行信息再匹配一次。
-    const wrapped = lines.filter(Boolean).join('\n')
+    const wrapped = spans.map((span, i) =>
+      lines[i] + (span.nextElementSibling?.tagName === 'BR' ? '\n' : '')
+    ).join('')
     const original = cite.snippet.trim().split(/\r?\n/).map(line => line.replace(/\s/g, '')).join('\n')
     const index = wrapped.indexOf(original)
     if (index < 0 || index !== wrapped.lastIndexOf(original)) return
@@ -647,7 +675,7 @@ function alignRotatedCitation(pageNumber) {
   }
   const withinColumn = (crossesX && (bounds.bboxX1 <= 0.5 || bounds.bboxX0 >= 0.5)) ||
     (crossesY && (bounds.bboxY1 <= 0.5 || bounds.bboxY0 >= 0.5))
-  if (withinColumn) highlight.style = citationBoxStyle(bounds) ?? highlight.style
+  if (withinColumn) highlight.boxes[0].style = citationBoxStyle(bounds) ?? highlight.boxes[0].style
 }
 
 function clearCitationHighlight() {
@@ -669,18 +697,22 @@ function flashPage(page) {
 function jumpToCitation(cite) {
   if (!cite || !isValidPage(cite.page)) return
 
-  const target = Math.floor(Number(cite.page))
+  if (!returnAnchor.value) returnAnchor.value = captureAnchor(scrollContainer.value)
+  const boxes = (cite.spans ?? [])
+    .map(span => ({ ...span, style: citationBoxStyle(span) }))
+    .filter(span => isValidPage(span.page) && span.style)
   const style = citationBoxStyle(cite)
+  if (!boxes.length && style) boxes.push({ ...cite, page: Number(cite.page), style })
+  const first = boxes[0]
+  const target = Number(first?.page ?? cite.page)
 
   // 1) 先落框：不依赖任何异步渲染，点击必有反馈
   clearCitationHighlight()
-  if (style) {
+  if (first) {
     citationHighlight.value = {
       page: target,
       cite,
-      style,
-      // precise = 单栏细框；block = 双栏/复杂版面的整段框，用虚线区分
-      mode: cite.bboxMode === 'block' ? 'block' : 'precise',
+      boxes,
       key: ++citationHighlightSeq,
     }
     alignRotatedCitation(target)
@@ -689,28 +721,13 @@ function jumpToCitation(cite) {
     }, 2800)
   }
 
-  // 2) 定位：有 bbox 的 Y 坐标就滚到块顶（留 40px），否则只跳页
-  const container = scrollContainer.value
-  const pageEl = pageEls.get(target)
-  const bboxY0 = Number(cite.bboxY0)
-  const hasBlockY = !!style && Number.isFinite(bboxY0)
-
-  currentPage.value = target
-  pageInput.value = target
-
-  if (container && pageEl && hasBlockY) {
-    const top =
-      pageOffsetTop(pageEl, container) + bboxY0 * pageEl.offsetHeight - 40
-    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
-  } else {
+  if (!first) {
     goToPage(target)
-  }
-
-  if (!style) {
     // 后端没给坐标：契约要求只跳页 + 闪一下
     flashPage(target)
     return
   }
+  restoreAnchor(scrollContainer.value, first)
 
   // 3) 目标页可能还没画/处于待重绘：异步补画，不阻塞已画出的框
   if (!pdfLoading.value && !zooming.value) {
@@ -722,9 +739,10 @@ function jumpToCitation(cite) {
   }
 }
 
-// 缩放前记录「当前页 + 页内偏移比例」，重绘后滚回同一位置 
+// 优先保留当前段落和栏位；旧文献没有坐标时使用页内偏移。
 function captureAnchor(container) {
   if (!container) return null
+  if (position.current.value) return position.current.value
   const el = pageEls.get(currentPage.value)
   if (!el) return null
 
@@ -732,15 +750,30 @@ function captureAnchor(container) {
   const height = el.offsetHeight || 1
   return {
     page: currentPage.value,
+    left: container.scrollLeft,
     ratio: Math.min(1, Math.max(0, (container.scrollTop - top) / height)),
   }
 }
 
 function restoreAnchor(container, anchor) {
   if (!container || !anchor) return
+  currentPage.value = anchor.page
+  if (anchor.bboxY0 != null) {
+    position.scrollToBox(anchor)
+    updateColumn()
+    scheduleVisibleRender()
+    return
+  }
   const el = pageEls.get(anchor.page)
   if (!el) return
   container.scrollTop = Math.max(0, pageOffsetTop(el, container) + anchor.ratio * (el.offsetHeight || 1))
+  container.scrollLeft = anchor.left
+}
+
+function returnToReading() {
+  clearCitationHighlight()
+  restoreAnchor(scrollContainer.value, returnAnchor.value)
+  returnAnchor.value = null
 }
 
 // 连续点击合并成一次缩放，避免每点一下就全量重绘
@@ -764,7 +797,7 @@ async function flushZoom() {
   if (next === scale.value) return
 
   const container = scrollContainer.value
-  const anchor = captureAnchor(container)
+  const anchor = position.pinnedBox() ?? captureAnchor(container)
 
   const epoch = ++renderEpoch
   cancelRenderTasks()
@@ -780,7 +813,6 @@ async function flushZoom() {
     await renderPage(currentPage.value, epoch)
     await nextTick()
     restoreAnchor(container, anchor)
-    updateCurrentPage()
     // 当前页文字层延后补
     ensureTextLayer(currentPage.value, epoch)
   } catch (error) {
@@ -789,7 +821,11 @@ async function flushZoom() {
       if (friendly) pdfErrorMessage.value = friendly
     }
   } finally {
-    if (epoch === renderEpoch) zooming.value = false
+    if (epoch === renderEpoch) {
+      zooming.value = false
+      updateCurrentPage()
+      scheduleVisibleRender()
+    }
   }
 }
 
@@ -1091,7 +1127,9 @@ function handleVisibilityChange() {
 
 onMounted(async () => {
   await loadPaper()
+  if (disposed) return
   await loadDocument()
+  if (disposed) return
   document.addEventListener('mouseup', handleDocumentMouseUp)
   document.addEventListener('visibilitychange', handleVisibilityChange)
   // #156 文档就绪后开始计当前页停留（watch 非 immediate，初始页需手动启动）
@@ -1103,19 +1141,8 @@ onMounted(async () => {
   }
 })
 
-watch(
-  () => route.params.paperId,
-  () => {
-    if (route.name === 'reader') {
-      loadPaper()
-      loadDocument()
-      // #156 切换文献：结算旧文献当前页，并从新文献第 1 页重新计时
-      heartbeat.onPage(1, Number(route.params.paperId))
-    }
-  }
-)
-
 onBeforeUnmount(() => {
+  disposed = true
   renderEpoch++
   document.removeEventListener('mouseup', handleDocumentMouseUp)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
@@ -1176,6 +1203,8 @@ onBeforeUnmount(() => {
           </span>
 
           <span v-if="pageCount" class="chrome-tools">
+            <button v-if="returnAnchor" type="button" class="reading-return" @click="returnToReading">返回原段</button>
+            <span v-if="progress != null" class="page-total" aria-label="阅读进度">{{ progress }}%</span>
             <button
               class="tool"
               type="button"
@@ -1224,7 +1253,10 @@ onBeforeUnmount(() => {
               >
                 −
               </button>
-              <span class="zoom-txt">{{ zoomPercent }}%</span>
+              <select class="zoom-txt" aria-label="缩放比例" :value="scale"
+                :disabled="pdfLoading || zooming" @change="changeZoom(Number($event.target.value) - scale)">
+                <option v-for="level in zoomLevels" :key="level" :value="level">{{ Math.round(level * 100) }}%</option>
+              </select>
               <button
                 class="tool"
                 type="button"
@@ -1283,7 +1315,7 @@ onBeforeUnmount(() => {
                 }}
               </p>
 
-              <div class="page-list" :class="{ 'zoom-overflow': zoomedIn }">
+              <div class="page-list">
                 <div
                   v-for="n in pageCount"
                   :key="n"
@@ -1299,15 +1331,17 @@ onBeforeUnmount(() => {
                   <div :ref="(el) => setTextLayerEl(n, el)" class="text-layer"></div>
                   <!-- #41 引用 bbox 高亮层：百分比定位，随缩放/旋转页自动对齐 -->
                   <div
-                    v-if="citationHighlight && citationHighlight.page === n"
+                    v-if="citationHighlight?.boxes.some(box => box.page === n)"
                     :key="citationHighlight.key"
                     class="citation-highlight-layer"
                     aria-hidden="true"
                   >
                     <div
+                      v-for="(box, i) in citationHighlight.boxes.filter(box => box.page === n)"
+                      :key="i"
                       class="citation-highlight"
-                      :class="{ 'is-block': citationHighlight.mode === 'block' }"
-                      :style="citationHighlight.style"
+                      :class="{ 'is-block': box.bboxMode === 'block' }"
+                      :style="box.style"
                     ></div>
                   </div>
                 </div>
@@ -1606,6 +1640,12 @@ onBeforeUnmount(() => {
   color: var(--ink-3);
 }
 
+.reading-return {
+  white-space: nowrap;
+  color: var(--accent);
+  font-size: 12px;
+}
+
 .chrome-tools .tool {
   display: grid;
   place-items: center;
@@ -1693,7 +1733,12 @@ onBeforeUnmount(() => {
 }
 
 .zoom-txt {
-  min-width: 38px;
+  min-width: 60px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px;
+  font-size: 12px;
   text-align: center;
 }
 
@@ -1829,7 +1874,10 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   gap: 18px;
-  width: 100%;
+  /* 宽页面从左侧开始滚动，保证缩放后左右两栏都可达。 */
+  align-self: flex-start;
+  width: max-content;
+  min-width: 100%;
 }
 
 .page {
@@ -1839,7 +1887,7 @@ onBeforeUnmount(() => {
 
 .pdf-canvas {
   display: block;
-  max-width: 100%;
+  max-width: none;
   height: auto;
   /* 保留 1px 边框：text-layer / 高亮层都按「让开 1px」定位，去掉会错位 */
   border: 1px solid var(--line);
@@ -1851,22 +1899,6 @@ onBeforeUnmount(() => {
 
 .pdf-canvas.is-rendered {
   opacity: 1;
-}
-
-/* 放大超出面板时允许横向滚动；默认按宽度自适应 */
-.zoom-overflow {
-  width: max-content;
-  min-width: 100%;
-}
-
-/* BUG-039：放大后 page-list 比容器宽，父级 align-items:center 会把左边缘推到负坐标，
-   横向滚动条无法回到最左；放大时让 page-list 从内容左边缘开始排。 */
-.page-list.zoom-overflow {
-  align-self: flex-start;
-}
-
-.zoom-overflow .pdf-canvas {
-  max-width: none;
 }
 
 /* text layer：覆盖在 canvas 上，文字透明可选 */
