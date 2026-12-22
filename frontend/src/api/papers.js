@@ -176,10 +176,12 @@ export function reportHeartbeat(paperId, page, durationMs) {
 }
 
 // 获取文献列表
-export async function getPapers(page = 1, size = 20) {
-  const data = await request(
-    `/api/papers?page=${page}&size=${size}`
-  )
+// kbId 可选：传知识库 id 时只返回该库文献；不传/空返回全部。
+export async function getPapers(page = 1, size = 20, kbId = null) {
+  const params = new URLSearchParams({ page: String(page), size: String(size) })
+  if (kbId != null && kbId !== '') params.set('kbId', String(kbId))
+
+  const data = await request(`/api/papers?${params.toString()}`)
 
   return { items: data?.items ?? [], total: data?.total ?? 0 }
 }
@@ -195,10 +197,12 @@ export async function getPaperPages(paperId) {
 }
 
 // 上传 PDF 文献（支持上传进度回调）
-export function uploadPaper(file, onProgress) {
+// kbId 可选：指定存入的知识库；不传则进「未分类」。
+export function uploadPaper(file, onProgress, kbId = null) {
   return new Promise((resolve, reject) => {
     const formData = new FormData()
     formData.append('file', file)
+    if (kbId != null && kbId !== '') formData.append('kbId', String(kbId))
 
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${API_BASE}/api/papers`)
@@ -320,15 +324,19 @@ export async function searchPapers(keyword, source = 'arxiv', page = 1, size = 1
 
 // 把检索到的一条论文导入本库
 // 入参是 /api/search 返回的 PaperMeta 原样回传
+// kbId 可选：指定导入到哪个知识库；不传则进「未分类」。
 // 返回 { paperId }
-export async function importPaper(paperMeta) {
+export async function importPaper(paperMeta, kbId = null) {
+  const payload = { ...paperMeta }
+  if (kbId != null && kbId !== '') payload.kbId = kbId
+
   let response
   let result
   try {
     response = await fetch(`${API_BASE}/api/papers/import`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify(paperMeta),
+      body: JSON.stringify(payload),
     })
     result = await response.json().catch(() => null)
   } catch (error) {
@@ -385,4 +393,47 @@ export async function explainText(text, mode = 'translate', { paperId = null, co
   }
 
   return result.data
+}
+
+// 非 GET 请求统一封装：复用鉴权头 / 401 登出 / 错误翻译逻辑。
+// body 为对象时序列化为 JSON；DELETE 等无 body 传 null。
+async function mutate(method, url, body = null) {
+  let response
+  let result
+  try {
+    response = await fetch(`${API_BASE}${url}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    result = await response.json().catch(() => null)
+  } catch (error) {
+    throw formatApiError(error)
+  }
+
+  if (!response.ok || !result || result.code !== 0) {
+    if (isUnauthorized(response, result)) handleUnauthorized()
+    throw formatApiError(null, response, result)
+  }
+
+  return result?.data ?? null
+}
+
+// —— 知识库（#157）——
+// 契约 1.4.1：列表含 { id, name, isDefault, paperCount }；未分类 isDefault=true 固定在前。
+export async function listKnowledgeBases() {
+  const data = await request('/api/kb')
+  return Array.isArray(data?.items) ? data.items : []
+}
+
+export function createKnowledgeBase(name) {
+  return mutate('POST', '/api/kb', { name })
+}
+
+export function renameKnowledgeBase(id, name) {
+  return mutate('PATCH', `/api/kb/${encodeURIComponent(id)}`, { name })
+}
+
+export function deleteKnowledgeBase(id) {
+  return mutate('DELETE', `/api/kb/${encodeURIComponent(id)}`)
 }
