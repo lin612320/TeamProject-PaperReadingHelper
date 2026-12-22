@@ -1,9 +1,49 @@
 openapi: 3.0.3
 info:
   title: PaperMind API
-  version: 1.4.3-frozen
+  version: 1.4.6-frozen
   description: |
     PaperMind 论文阅读助手接口契约（**1.3.5 于 2026-12-01 冻结：补 total 语义、papers 字段按实现校正、检索超时改 30 秒**；1.3.4 于 2026-11-27 冻结：explain 后端上限降到 12 秒、前端 15 秒**；1.3.3 于 2026-11-27 冻结：超时文案 30s→25s；1.3.2 于 2026-11-24 冻结：新增 5001 DATABASE_ERROR；1.3.1 于 2026-11-20 冻结：修正 bboxMode 语义；1.3.0 于 2026-11-17 由 P1 拍板冻结；沿用 1.0.0 的做法——先冻结、在例会向全员通报，**不等回执**。1.0.0 于 2026-10-24、1.1.0 于 2026-11-08、1.2.0 于 2026-11-10 冻结，变更须经 P1 并升版本号）。
+
+    **1.4.6 于 2026-12-22 冻结（对账补齐：`PaperDetail.kbId` 声明 + `source` enum 复核，P1 拍板）**——接口行为与代码零改动，只补契约声明与对账结论：
+
+    1. 补声明 `PaperDetail.kbId`（integer / int64 / nullable）：实现 `PaperController.loadDetail`
+       已返回 `kb_id AS "kbId"`；`papers.kb_id` 为空表示「未分类」（历史数据不回填，
+       读取时按「未分类」处理），与 `GET /api/papers?kbId=` 的筛选语义一致；
+       `/api/papers` 列表项仍不返回 `kbId`，只在详情与上传返回的详情中带
+    2. 对账确认 `Paper.source` / `PaperMeta.source` 的 enum **保留 5 个值**
+       （`semanticscholar` / `crossref` 为保留值）：`PaperImportService.ALLOWED_SOURCES`
+       接受这 5 个来源；`/api/search` 当前只产出 `arxiv` / `openalex`，
+       前端下拉只有 `arxiv` / `openalex` / `all`。1.4.5 留下的两处 enum 疑问到此收口，不改实现
+    3. 不变：检索 `source` 参数（1.4.5）、`total` / `totals` 语义与展示口径（1.4.2 / 1.4.4）全部不动
+    4. 版本说明：按 `version_rule.patch`（新增可选响应字段 + 补充说明 → 版本 +0.0.1），
+       记 **1.4.6-frozen**；前后端无需改代码；`#165` 用例表对账依据行需按 1.4.6 复测
+
+    **1.4.5 于 2026-12-20 冻结（`/api/search` 的 `source` 参数定义校正，P1 拍板）**——契约改到与实现一致，代码零改动：
+
+    1. 起因：契约把 `source` 写成 `enum: [arxiv, openalex, semanticscholar, crossref]`、`default: arxiv`；
+       后端 `SearchController.normalizeSource` 实际只接受 **`all` / `arxiv` / `openalex`**（大小写不敏感），
+       不传或空串按 **`all`** 处理，其余取值（含 `semanticscholar` / `crossref`）一律 `1001` + HTTP 400
+    2. 修正：`enum` 改为 `[arxiv, openalex, all]`、`default` 改为 `all`，并写明「其余取值一律 1001」
+    3. 不变：`total` / `totals` 语义（1.4.2）、展示口径（1.4.4）、`year` / `size` / 缓存 key 全部不动；
+       前端下拉本就是这三项（`SearchView.vue`），无需改代码
+    4. 版本说明：按 `change_policy`「字段增删改须经 P1 + 全员通知 + 升版本号」处理；
+       严格按 `version_rule` 这属于字段定义收窄 + 默认值变更（介于 patch 与 major 之间），
+       但 1.4.x 未对外发布、且实现早已按此行为运行，参照 1.4.1 的先例由 P1 裁定记 **1.4.5-frozen**
+    5. 未纳入本版：`Paper.source` 与 `PaperMeta.source` 两处**响应字段**的 enum 仍含 `semanticscholar` / `crossref`
+       —— 那是「论文来源」的可能取值、当前只产出 `upload` / `arxiv` / `openalex`，属响应字段放宽、不阻塞调用方，
+       留待 `#165` 对账时一并议
+
+    **1.4.4 于 2026-12-20 冻结（检索展示文案修正，P1 拍板）**——字段、语义、错误码零改动，只把「前端展示」写回与实现一致：
+
+    1. 起因：1.3.5 第 1 条与 1.4.2 第 3 条都写前端展示「约 N 条 · 显示前 M 条」/「arXiv 约 X 条 · OpenAlex 约 Y 条 · 本次显示前 M 条」；
+       **12-16 例会决定隐藏搜索总条数**，实现已改为只显示「本次显示 N 条」（`SearchView.vue`；用例 `RC-SR-03` 通过，12-17），
+       契约文案与实现不一致，由用例表点名请 P1 同步修正
+    2. 修正：`total` / `totals` **字段照常返回、语义不变**，但**前端不展示**；页面统一只显示「本次显示 N 条」（N = 本次返回条数）
+    3. 不变：单源 `total` = 该源命中总数、双源 `total` = null、`totals` 分源上报不加总；前端不得用 `total` 算精确页数；
+       是否有下一页以「本次返回条数是否等于 `size`」判断
+    4. 版本说明：按 `version_rule.patch`（修正文案 → 版本 +0.0.1，群里说一声）记为 **1.4.4-frozen**，不涉及字段增删改，前后端无需改动
+    5. 历史条目不改写：1.3.5 / 1.4.2 changelog 里的旧展示文案**保留原样**作历史记录，由本条明确取代
 
     **1.4.3 于 2026-12-16 冻结（补 `weekly_report` 存储表，P1 拍板）**——接口与字段零改动，只补 1.4.0 漏写的存储层：
 
@@ -402,8 +442,12 @@ paths:
           in: query
           schema:
             type: string
-            enum: [arxiv, openalex, semanticscholar, crossref]
-            default: arxiv
+            enum: [arxiv, openalex, all]
+            default: all
+          description: |
+            （1.4.5 校正）检索源：`arxiv` / `openalex` 单源，`all` 双源合并。
+            不传或空串按 `all` 处理；大小写不敏感（`ARXIV` 等价 `arxiv`）。
+            **其余取值一律 1001 + HTTP 400**（含 1.4.4 及以前契约里写的 `semanticscholar` / `crossref`，后端从未实现）。
         - name: page
           in: query
           schema: { type: integer, default: 1, minimum: 1 }
@@ -424,6 +468,7 @@ paths:
           description: |
             检索结果；降级时 degraded=true，命中缓存时 cached=true。
             1.4.2 起：单源 `total` = 该源命中总数；双源 `total` = null，分源命中数看 `totals`。
+            1.4.4 起：`total` / `totals` 字段照常返回但**前端不展示**，页面只显示「本次显示 N 条」。
           content:
             application/json:
               schema:
@@ -1004,15 +1049,16 @@ components:
                   description: |
                     **`total` 的语义（1.4.2 改为方案 A）**：
 
-                    - **单源查询**（`source=arxiv` 或 `source=openalex`）：该源报告的**命中总数**，展示「约 N 条」
+                    - **单源查询**（`source=arxiv` 或 `source=openalex`）：该源报告的**命中总数**；**字段照常返回，前端不展示**（1.4.4）
                     - **双源合并**（`source=all`）：**返回 null**（不使用它）；分源命中数看 `totals`。
                       1.3.5 曾把它定义为「合并后的候选池大小」，导致双源显示「约 40 条」、与单源的源命中数对不上——原 bug 已废
-                    - 前端不得用 `total` 计算精确页数；是否有下一页以「本次返回条数是否等于 `size`」判断
+                    - 前端不得用 `total` 计算精确页数；是否有下一页以「本次返回条数是否等于 `size`」判断；页面只显示「本次显示 N 条」（1.4.4，12-16 例会决定隐藏搜索总条数）
                 totals:
                   type: object
                   description: |
                     （1.4.2 新增，方案 A）每个源各自上报的命中总数，**不做加总**：
-                    前端双源时展示「arXiv 约 X 条 · OpenAlex 约 Y 条 · 本次显示前 M 条」。
+                    **字段照常返回，前端不展示**（1.4.4）——页面统一只显示「本次显示 N 条」（N = 本次返回条数），
+                    不显示「约 N 条」或分源总数：上游两源命中口径不可比，展示总数容易误导（12-16 例会决定）。
                     未查询的源、或该源失败时为 null。
                   nullable: true
                   properties:
@@ -1051,7 +1097,10 @@ components:
           description: 解析状态（1.3.5 从 PaperDetail 上移到列表项）
         source:
           type: string
-          description: 来源，本地上传为 upload；检索导入为 arxiv/openalex（Beta 启用）
+          description: |
+            来源，本地上传为 upload；检索导入当前为 arxiv/openalex（Beta 启用）。
+            1.4.6 对账：`semanticscholar` / `crossref` 为**保留值**（`PaperImportService.ALLOWED_SOURCES`
+            接受 5 个来源；当前检索不产出这两个值），enum 保留不删。
           enum: [upload, arxiv, openalex, semanticscholar, crossref]
           default: upload
         # 注意：doi / arxivId / externalUrl 已下移到 PaperDetail（1.3.5），列表项不再返回
@@ -1084,6 +1133,14 @@ components:
               nullable: true
               description: 解析失败原因；仅在 parseStatus=failed 时有值（1.3.5 新增，实现已有）
             chunkCount: { type: integer, example: 128 }
+            kbId:
+              type: integer
+              format: int64
+              nullable: true
+              description: |
+                （1.4.6 补声明）所属知识库 id；`papers.kb_id` 为空表示「未分类」
+                （历史数据不回填，读取时按「未分类」处理），与 `GET /api/papers?kbId=` 的筛选语义一致。
+                `/api/papers` 列表项不含本字段，只在详情与上传返回的详情中带。
 
     Citation:
       type: object
@@ -1285,6 +1342,9 @@ components:
         year: { type: integer, nullable: true }
         source:
           type: string
+          description: |
+            检索来源；当前 `/api/search` 只产出 arxiv / openalex；
+            `semanticscholar` / `crossref` 为保留值（导入接口可接收，1.4.6 对账确认 enum 保留不删）。
           enum: [arxiv, openalex, semanticscholar, crossref]
         doi: { type: string, nullable: true }
         arxivId: { type: string, nullable: true }
@@ -1665,6 +1725,9 @@ x-conventions:
     frozen_at_1_4_1: 2026-12-15
     frozen_at_1_4_2: 2026-12-16
     frozen_at_1_4_3: 2026-12-16
+    frozen_at_1_4_4: 2026-12-20
+    frozen_at_1_4_5: 2026-12-20
+    frozen_at_1_4_6: 2026-12-22
     review_gate: 2026-10-24 由 P1 林子航裁定提前冻结（未经集体评审，D1 站会向全员通报）
     review_gate_1_3_0: |
       2026-11-17 由 P1 拍板冻结，沿用 1.0.0 的先例：**先冻结、11-19 例会向全员通报，不等回执**。
@@ -1880,6 +1943,64 @@ x-conventions:
           4. 语义：接口返回字段、生成时机（周日 22:00 + 读时幂等补生成）、`empty=true` 文案全部沿用 1.4.0，
              不新增错误码、不改任何已有接口
           5. 分工：表结构与迁移 P6；`#154` 周报接口（P4）按本表落库；`#159` 周报页（P2）不动；用例 P7
+
+      - version: 1.4.4-frozen
+        date: 2026-12-20
+        status: frozen（P1 拍板）
+        issue: 检索展示文案与实现不一致（用例表 `RC-SR-03` 点名请 P1 修正）
+        note: |
+          **只改「前端展示」文案，字段、语义、错误码零改动**：
+
+          1. 起因：1.3.5 第 1 条、1.4.2 第 3 条写的前端展示口径是「约 N 条 · 显示前 M 条」/
+             「arXiv 约 X 条 · OpenAlex 约 Y 条 · 本次显示前 M 条」；**12-16 例会决定隐藏搜索总条数**，
+             实现已改为只显示「本次显示 N 条」（`frontend/src/views/SearchView.vue`；用例 `RC-SR-03` 通过，12-17），
+             契约与实现不一致
+          2. 修正：`total` / `totals` **照常返回、语义不变**，但**前端不展示**；
+             页面统一只显示「本次显示 N 条」（N = 本次返回条数）
+          3. 不变：单源 `total` = 该源命中总数、双源 `total` = null、`totals` 分源上报不加总；
+             前端不得用 `total` 算精确页数；是否有下一页以「本次返回条数是否等于 `size`」判断
+          4. 版本说明：按 `version_rule.patch`（修正文案 → +0.0.1，群里说一声）记 **1.4.4-frozen**；
+             不涉及字段增删改，前后端无需改动
+          5. 历史条目不改写：1.3.5 / 1.4.2 changelog 里的旧展示文案**保留原样**作历史记录，由本条明确取代
+
+      - version: 1.4.5-frozen
+        date: 2026-12-20
+        status: frozen（P1 拍板）
+        issue: 检索 /api/search 的 source 参数定义与实现不一致（RC-CON-01 对账会判差异）
+        note: |
+          **契约改到与实现一致，代码零改动**（做法同 1.3.5）：
+
+          1. 起因：契约写 `enum: [arxiv, openalex, semanticscholar, crossref]`、`default: arxiv`；
+             后端 `SearchController.normalizeSource` 只接受 **`all` / `arxiv` / `openalex`**（大小写不敏感），
+             不传 / 空串按 **`all`** 处理，其余取值（含 `semanticscholar` / `crossref`）一律 `1001` + HTTP 400
+             —— 契约声明了两个后端会拒的值、漏了双源必需的 `all`、默认值也写错
+          2. 修正：`enum` → `[arxiv, openalex, all]`、`default` → `all`，并写明「其余取值一律 1001」
+          3. 不变：`total` / `totals` 语义（1.4.2）、展示口径（1.4.4）、`year` / `size` / 缓存 key 全部不动；
+             前端下拉本就是这三项，无需改代码
+          4. 版本说明：按 `change_policy`「字段增删改须经 P1 + 全员通知 + 升版本号」；
+             严格按 `version_rule` 属字段定义收窄 + 默认值变更，但 1.4.x 未对外发布、
+             实现早已按此行为运行，参照 1.4.1 先例由 P1 裁定记 **1.4.5-frozen**
+          5. 未纳入本版：`Paper.source` / `PaperMeta.source` 两处响应字段 enum 仍含 `semanticscholar` / `crossref`
+             （当前只产出 `upload` / `arxiv` / `openalex`），不阻塞调用方，留待 `#165` 对账时议
+
+      - version: 1.4.6-frozen
+        date: 2026-12-22
+        status: frozen（P1 拍板）
+        issue: RC-CON-01 对账遗留差异（#165）：PaperDetail 漏声明 kbId；Paper.source / PaperMeta.source 的 enum 复核
+        note: |
+          **接口行为与代码零改动，只补契约声明与对账结论**：
+
+          1. 补声明 `PaperDetail.kbId`（integer / int64 / nullable）：实现 `PaperController.loadDetail`
+             已返回 `kb_id AS "kbId"`；`papers.kb_id` 为空表示「未分类」（历史数据不回填，
+             读取时按「未分类」处理），与 `GET /api/papers?kbId=` 的筛选语义一致；
+             `/api/papers` 列表项仍不返回 `kbId`，只在详情与上传返回的详情中带
+          2. 对账确认 `Paper.source` / `PaperMeta.source` 的 enum **保留 5 个值**
+             （`semanticscholar` / `crossref` 为保留值）：`PaperImportService.ALLOWED_SOURCES`
+             接受这 5 个来源；`/api/search` 当前只产出 `arxiv` / `openalex`，
+             前端下拉只有 `arxiv` / `openalex` / `all`。1.4.5 留下的两处 enum 疑问到此收口，不改实现
+          3. 不变：检索 `source` 参数（1.4.5）、`total` / `totals` 语义与展示口径（1.4.2 / 1.4.4）全部不动
+          4. 版本说明：按 `version_rule.patch`（新增可选响应字段 + 补充说明 → +0.0.1），
+             记 **1.4.6-frozen**；前后端无需改代码；`#165` 用例表对账依据行需按 1.4.6 复测
 
   # ↓↓↓ 1.3.0 新增：三条全队约定（#51 #52 #53） ↓↓↓
   auth:
