@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** 学习周报（#154）：列表与详情，只读。 */
+/** 学习周报（#154）：列表与详情，只读；#198 临时单补本周（进行中）实时端点。 */
 @RestController
 @RequestMapping("/api/weekly")
 public class WeeklyController {
@@ -34,6 +34,15 @@ public class WeeklyController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("items", weeklyReportService.list(UserContext.currentUserId(), limit));
         return ApiResponse.ok(data);
+    }
+
+    /**
+     * 本周（进行中）实时周报：只读、不落库、不产生本周行（#198 临时单，契约 1.4.7）。
+     * 字面量路径优先于 /{id}，不会被详情映射抢走；非数字 id 仍走详情 → 1001。
+     */
+    @GetMapping("/current")
+    public ApiResponse<Map<String, Object>> current() {
+        return ApiResponse.ok(weeklyReportService.current(UserContext.currentUserId()));
     }
 
     @GetMapping("/{id}")
