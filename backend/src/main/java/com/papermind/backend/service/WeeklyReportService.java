@@ -36,6 +36,8 @@ import java.util.regex.Pattern;
  * 生成时机按契约 1.4.0：定时（每周日 22:00 生成上一周）+ 读取时惰性幂等补生成。
  * 幂等靠 weekly_report 的 UNIQUE (user_id, week_start)，重复生成不会产生第二份。
  * compare 不落库：读取详情时用上一周那一行实时算，避免上周报告未生成时 compare 恒为空。
+ * 本周（进行中）只做实时计算（#198 临时单 / 契约 1.4.7）：current(userId) 只读、不落库，
+ * weekly_report 不产生本周行；落库报告仍只覆盖已结束的自然周。
  */
 @Service
 public class WeeklyReportService {
@@ -137,9 +139,7 @@ public class WeeklyReportService {
             return false;
         }
         Map<String, Object> stats = computeStats(userId, weekStart);
-        boolean empty = num(stats, "papers") == 0 && num(stats, "pages") == 0
-            && num(stats, "durationMs") == 0 && num(stats, "qaCount") == 0
-            && num(stats, "explainCount") == 0;
+        boolean empty = isEmptyStats(stats);
         String summary = empty ? "本周没有学习记录" : buildSummary(stats);
         try {
             int inserted = jdbc.update(
@@ -219,6 +219,33 @@ public class WeeklyReportService {
         return data;
     }
 
+    /**
+     * 本周（进行中）实时周报：与落库报告同一套统计口径，但**不落库、不写 weekly_report、不产生本周行**。
+     * 只读：不调用 ensureRecentReports（那会补生成上周/历史周）。
+     * compare 沿用详情口径（与上一周同指标比较），上周报告行尚未落库时按上周实时统计兜底（同样只读），
+     * 上周确实无数据时为 null。
+     */
+    public Map<String, Object> current(long userId) {
+        LocalDate weekStart = currentWeekStart();
+        Map<String, Object> stats = computeStats(userId, weekStart);
+        boolean empty = isEmptyStats(stats);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("weekStart", weekStart.toString());
+        data.put("ongoing", true);
+        data.put("stats", stats);
+        data.put("empty", empty);
+        data.put("summary", empty ? "本周没有学习记录" : buildSummary(stats));
+        data.put("compare", compareForCurrent(userId, weekStart, stats));
+        return data;
+    }
+
+    /** 落库报告与本周实时报告共用的「零记录」判定 */
+    private boolean isEmptyStats(Map<String, Object> stats) {
+        return num(stats, "papers") == 0 && num(stats, "pages") == 0
+            && num(stats, "durationMs") == 0 && num(stats, "qaCount") == 0
+            && num(stats, "explainCount") == 0;
+    }
+
     private Map<String, Object> summaryItem(ResultSet rs) throws SQLException {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", rs.getLong("id"));
@@ -243,7 +270,21 @@ public class WeeklyReportService {
         if (prev.isEmpty() || Boolean.TRUE.equals(prev.get(0).get("empty"))) {
             return null;
         }
-        Map<String, Object> prevStats = asStats(prev.get(0).get("stats"));
+        return compareStats(asStats(prev.get(0).get("stats")), stats);
+    }
+
+    /** 本周实时接口的 compare：优先读上周已落库行；尚未落库时按上周实时统计兜底（只读、不写库） */
+    private Map<String, Object> compareForCurrent(long userId, LocalDate weekStart,
+                                                  Map<String, Object> stats) {
+        Map<String, Object> compare = compareWithPrevious(userId, weekStart, stats);
+        if (compare != null) {
+            return compare;
+        }
+        Map<String, Object> prevStats = computeStats(userId, weekStart.minusWeeks(1));
+        return isEmptyStats(prevStats) ? null : compareStats(prevStats, stats);
+    }
+
+    private Map<String, Object> compareStats(Map<String, Object> prevStats, Map<String, Object> stats) {
         Map<String, Object> compare = new LinkedHashMap<>();
         for (String key : List.of("papers", "pages", "durationMs")) {
             double before = num(prevStats, key);
