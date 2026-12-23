@@ -598,6 +598,144 @@ def _sum_usage(*usages):
             "total_tokens": total}
 
 
+def _normalize_multi_evidence_segments(text):
+    """兼容模型将片段编号输出为数字字符串或“片段N”；不修改原文证据。"""
+    raw = text.strip()
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I)
+    try:
+        items = json.loads(raw)
+    except (ValueError, TypeError):
+        return text  # 原有校验负责报告格式错误
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and isinstance(item.get("segment"), str):
+                match = re.fullmatch(r"(?:片段\s*)?([0-9]+)", item["segment"].strip())
+                if match:
+                    item["segment"] = int(match.group(1))
+    return json.dumps(items, ensure_ascii=False)
+
+
+def _paper_retrieval_question(title, question):
+    """为每篇论文构造检索问法；原问题仍留给最终汇总回答。"""
+    text = (question or "").strip().lower()
+    method_markers = ("方法", "模型", "架构", "机制", "method", "model", "architecture")
+    compare_markers = ("比较", "区别", "差异", "分别", "对比", "compare", "difference")
+    if any(marker in text for marker in method_markers) and any(
+            marker in text for marker in compare_markers):
+        return "论文《%s》提出了什么核心方法？用于回答：%s" % (title, question)
+    return "针对论文《%s》，检索回答以下问题所需的原文证据：%s" % (title, question)
+
+
+def _is_multi_method_comparison(question):
+    text = (question or "").strip().lower()
+    method_markers = ("方法", "模型", "架构", "机制", "method", "model", "architecture")
+    compare_markers = ("比较", "区别", "差异", "分别", "对比", "compare", "difference")
+    return (any(marker in text for marker in method_markers)
+            and any(marker in text for marker in compare_markers))
+
+
+def _rank_multi_paper_hits(question, hits):
+    """方法比较题优先保留明确描述论文方法/贡献的检索命中。"""
+    if not _is_multi_method_comparison(question):
+        return hits[:2]
+
+    method_statement = re.compile(
+        r"\b(?:we|(?:this |the |first |our )?(?:paper|work|study))\s+(?:propose[ds]?|"
+        r"introduce[ds]?|design(?:ed|s)?|develop(?:ed|s)?|build(?:s|ing)?)\b|"
+        r"(?:本文|我们)(?:提出|引入|设计|构建)", re.I)
+
+    def priority(chunk):
+        content = re.sub(r"(?<=[A-Za-z])[-‐‑]\s+(?=[a-z])", "", chunk.get("content", ""))
+        method_statements = len(list(method_statement.finditer(content)))
+        return (-method_statements, -float(chunk.get("similarity") or 0.0))
+
+    return sorted(hits, key=priority)[:2]
+
+
+def answer_multi_question(papers, question, top_k=3, max_citations=3,
+                          api_key=None, base_url=None, model=None):
+    """指定论文分别召回，逐句核对依据后跨论文汇总；每篇最多两段。"""
+    start = time.time()
+    candidates = []
+    for paper_id, title in papers:
+        # 先扩大本地候选池，再选最多两段进入模型，避免标题页挤掉方法正文。
+        retrieval_question = _paper_retrieval_question(title, question)
+        retrieval_top_k = (max(24, min(top_k, 30))
+                           if _is_multi_method_comparison(question)
+                           else max(6, min(top_k, 8)))
+        hits = search_chunks(paper_id, retrieval_question, retrieval_top_k)
+        selected_hits = _rank_multi_paper_hits(question, hits)
+        candidates.extend({**chunk, "paper_id": paper_id, "paper_title": title}
+                          for chunk in selected_hits)
+    if not candidates:
+        return _result(NO_ANSWER, [], start, model=model)
+
+    parts = ["[片段%d｜论文ID %s｜标题 %s｜第%d页]\n%s" %
+             (i, c["paper_id"], c["paper_title"], c["page"], c["content"])
+             for i, c in enumerate(candidates, 1)]
+    evidence_messages = [
+        {"role": "system", "content": (
+            "你是严谨的论文阅读助手。逐段寻找能够回答用户问题的原文依据，"
+            "只返回 JSON 数组，每项格式为 {\"segment\":片段编号,\"quote\":\"原文完整句子\"}。"
+            "原句须来自对应片段，不得改写或编造；没有相关依据返回 []。"
+        )},
+        {"role": "user", "content": "原文片段：\n" + "\n\n".join(parts)
+         + "\n\n用户问题：" + question},
+    ]
+    evidence_text, evidence_usage = _chat_with_budget(
+        evidence_messages, start, api_key, base_url, model)
+    try:
+        evidence = _parse_overview_evidence(
+            _normalize_multi_evidence_segments(evidence_text), candidates)
+    except llm_client.LLMError as e:
+        raise QaError("LLM_ERROR", str(e)) from e
+    if not evidence:
+        return _result(NO_ANSWER, [], start, evidence_usage, model=model)
+
+    # 一篇先取一条，再轮流取第二条；同一片段只取一次。
+    groups = {paper_id: [] for paper_id, _ in papers}
+    seen = set()
+    for item in evidence:
+        key = (item["paper_id"], item["chunk_id"])
+        if key not in seen:
+            seen.add(key)
+            groups[item["paper_id"]].append(item)
+    selected = []
+    for index in range(2):
+        for paper_id, _ in papers:
+            if index < len(groups[paper_id]):
+                selected.append(groups[paper_id][index])
+    if max_citations > 0:
+        selected = selected[:max_citations]
+
+    source_parts = ["[论文ID %s｜标题 %s｜第%d页]\n%s" %
+                    (c["paper_id"], c["paper_title"], c["page"], c["content"])
+                    for c in selected]
+    requested = "、".join("%s（ID %s）" % (title, paper_id) for paper_id, title in papers)
+    messages = [
+        {"role": "system", "content": (
+            "你是严谨的论文阅读助手。仅根据提供的原文回答，并区分各论文的来源；"
+            "不要推测未提供的内容或把一篇的结论归到另一篇。"
+            "对于部分有依据的问题，回答有依据的部分，并说明其余论文或问题部分无法从当前证据确认。"
+            "只有全部无依据时才单独输出：本文未涉及该内容。回答使用中文。"
+        )},
+        {"role": "user", "content": "指定论文：" + requested + "\n\n原文证据：\n"
+         + "\n\n".join(source_parts) + "\n\n用户问题：" + question},
+    ]
+    answer, usage = _chat_with_budget(messages, start, api_key, base_url, model)
+    answer = answer.strip()
+    citations = []
+    if answer.rstrip("。.!！ ") != NO_ANSWER.rstrip("。.!！ "):
+        for item in selected:
+            for citation in _build_citations([item], 1):
+                citation["paperId"] = item["paper_id"]
+                citation["paperTitle"] = item["paper_title"]
+                citations.append(citation)
+        citations = citations[:max_citations]
+    return _result(answer, citations, start, _sum_usage(evidence_usage, usage), model=model)
+
+
 def answer_question(paper_id, question, top_k=3, max_citations=3,
                     api_key=None, base_url=None, model=None):
     """完整问答链路。调用前由路由层确认论文存在且已有 chunks。
