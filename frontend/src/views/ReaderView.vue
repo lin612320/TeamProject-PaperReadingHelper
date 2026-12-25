@@ -6,9 +6,13 @@ import { useSettings } from '../composables/useSettings'
 import { useAuth } from '../composables/useAuth'
 import { useReadingHeartbeat } from '../composables/useReadingHeartbeat'
 import { useReadingPosition } from '../composables/useReadingPosition'
+import { useToast } from '../composables/useToast'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import PomodoroTimer from '../components/PomodoroTimer.vue'
+import QaPaperPicker from '../components/QaPaperPicker.vue'
+
+const toast = useToast()
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
@@ -899,6 +903,47 @@ let nextId = 1
 
 const canSend = computed(() => question.value.trim().length > 0 && !sending.value)
 
+// #178 多文献选择：已选文献（同库，最多 5 篇）；为空时行为与原单篇一致
+const MAX_PAPERS = 5
+const selectedPapers = ref([])
+const pickerOpen = ref(false)
+
+const selectedPaperIds = computed(() => selectedPapers.value.map((p) => p.id))
+
+function openPicker() {
+  if (pickerOpen.value) return
+  pickerOpen.value = true
+}
+function closePicker() {
+  pickerOpen.value = false
+}
+function removeSelectedPaper(id) {
+  selectedPapers.value = selectedPapers.value.filter((p) => String(p.id) !== String(id))
+}
+function clearSelectedPapers() {
+  selectedPapers.value = []
+}
+
+// 输入框里 @ 触发多文献选择：仅在词边界（行首或空白后）识别，避免误伤邮箱等文本
+function onQuestionKeydown(e) {
+  if (e.isComposing) return
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    handleSend()
+    return
+  }
+  if (e.key === '@') {
+    const el = e.target
+    const pos = typeof el.selectionStart === 'number' ? el.selectionStart : el.value.length
+    const before = el.value.slice(0, pos)
+    const atBoundary = pos === 0 || /\s$/.test(before)
+    if (atBoundary) {
+      e.preventDefault()
+      openPicker()
+    }
+  }
+}
+
 function scrollToBottom() {
   nextTick(() => {
     const el = document.querySelector('.qa-messages')
@@ -944,7 +989,7 @@ async function handleSend() {
 
   try {
     const aiConfig = isConfigured() ? settings.value : null
-    const data = await askQuestion(paperId, q, aiConfig)
+    const data = await askQuestion(paperId, q, aiConfig, selectedPaperIds.value)
     const idx = chatItems.value.findIndex((item) => item.id === aId)
     if (idx !== -1) {
       chatItems.value[idx] = {
@@ -1536,15 +1581,53 @@ onBeforeUnmount(() => {
               <RouterLink to="/settings">前往设置</RouterLink>
             </div>
 
+            <QaPaperPicker
+              :selected="selectedPapers"
+              :open="pickerOpen"
+              :current-paper-id="paperId"
+              :max="MAX_PAPERS"
+              @update:selected="selectedPapers = $event"
+              @close="pickerOpen = false"
+            />
+
+            <div v-if="selectedPapers.length > 0" class="qa-selected">
+              <span class="qa-selected-label">已选 {{ selectedPapers.length }}/{{ MAX_PAPERS }}</span>
+              <div class="qa-selected-tags">
+                <span
+                  v-for="p in selectedPapers"
+                  :key="p.id"
+                  class="qa-sel-tag"
+                  :title="p.title"
+                >
+                  <span class="qa-sel-tag-name">{{ p.title }}</span>
+                  <button
+                    class="qa-sel-tag-x"
+                    type="button"
+                    aria-label="移除"
+                    @click="removeSelectedPaper(p.id)"
+                  >×</button>
+                </span>
+                <button class="qa-sel-clear" type="button" @click="clearSelectedPapers">清空</button>
+              </div>
+            </div>
+
             <div class="qa-form">
+              <button
+                class="qa-at"
+                type="button"
+                :class="{ 'is-on': pickerOpen }"
+                :disabled="sending"
+                title="选择参考文献（同一知识库内最多 5 篇）"
+                @click="pickerOpen = !pickerOpen"
+              >@</button>
               <textarea
                 ref="questionInput"
                 v-model="question"
                 class="qa-textarea"
                 rows="2"
-                placeholder="继续追问…"
+                placeholder="继续追问…（输入 @ 可多选参考文献）"
                 :disabled="sending"
-                @keydown.enter.exact.prevent="handleSend"
+                @keydown="onQuestionKeydown"
               ></textarea>
               <button class="qa-send" type="button" :disabled="!canSend" @click="handleSend">
                 <span>{{ sending ? '发送中' : '发送' }}</span>
@@ -2517,6 +2600,113 @@ onBeforeUnmount(() => {
 
 .qa-textarea:focus {
   border-color: var(--accent);
+}
+
+.qa-at {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  align-self: flex-end;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease);
+}
+
+.qa-at:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-2);
+}
+
+.qa-at.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+
+.qa-at:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.qa-selected {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: none;
+  padding: 7px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.qa-selected-label {
+  flex: none;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--ink-3);
+}
+
+.qa-selected-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+
+.qa-sel-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 21px;
+  padding: 0 4px 0 7px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-size: 10.5px;
+}
+
+.qa-sel-tag-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 140px;
+}
+
+.qa-sel-tag-x {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.qa-sel-tag-x:hover {
+  opacity: 1;
+}
+
+.qa-sel-clear {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.qa-sel-clear:hover {
+  color: var(--accent-2);
 }
 
 .qa-send {
