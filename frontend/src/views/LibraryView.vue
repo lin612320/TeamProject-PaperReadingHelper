@@ -1,15 +1,9 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import {
-  getPapers,
-  getPaper,
-  getParseFailureInfo,
-  listKnowledgeBases,
-  createKnowledgeBase,
-  renameKnowledgeBase,
-  deleteKnowledgeBase,
-} from '../api/papers'
+import { getPapers, getPaper, getParseFailureInfo } from '../api/papers'
 import { useToast } from '../composables/useToast'
+import { useKnowledgeBases } from '../composables/useKnowledgeBases'
+import KnowledgeBaseBar from '../components/KnowledgeBaseBar.vue'
 
 const toast = useToast()
 
@@ -24,14 +18,11 @@ const searchQuery = ref('')
 const statusFilter = ref('all')
 
 // #157 知识库：selectedKb='' 表示全部文献；其余为某库 id（统一用字符串比较）
-const kbList = ref([])
-const selectedKb = ref('')
-const showNewKb = ref(false)
-const newKbName = ref('')
-const kbBusy = ref(false)
+const { kbList, selectedKb, kbBusy, loadKbs, createKb, renameKb, deleteKb } =
+  useKnowledgeBases()
 
 let pollTimer = null
-let requestInProgress = false
+let requestSeq = 0
 
 // 格式化上传时间
 function formatDate(value) {
@@ -146,9 +137,7 @@ async function hydrateFailedPapers() {
 
 // 加载文献列表
 async function loadPapers(showLoading = true) {
-  if (requestInProgress) return
-
-  requestInProgress = true
+  const seq = ++requestSeq
 
   if (showLoading) loading.value = true
 
@@ -156,16 +145,21 @@ async function loadPapers(showLoading = true) {
 
   try {
     const result = await getPapers(1, 20, selectedKb.value || null)
+    // 快速切换知识库时只采纳最后一次请求，避免旧库结果覆盖新库
+    if (seq !== requestSeq) return
+
     papers.value = result.items
     total.value = result.total
     await hydrateFailedPapers()
   } catch (error) {
+    if (seq !== requestSeq) return
     errorMessage.value =
       error.message || '文献列表加载失败，请稍后重试'
   } finally {
-    loading.value = false
-    refreshing.value = false
-    requestInProgress = false
+    if (seq === requestSeq) {
+      loading.value = false
+      refreshing.value = false
+    }
   }
 }
 
@@ -235,46 +229,31 @@ function stopPolling() {
 }
 
 // —— #157 知识库 ——
-async function loadKbs() {
+async function reloadKbs() {
   try {
-    kbList.value = await listKnowledgeBases()
+    await loadKbs()
   } catch (error) {
     // 库列表加载失败不阻断文献展示，仅提示
     toast.error(error.message || '知识库列表加载失败')
   }
 }
 
-function selectKb(id) {
+function handleSelectKb(id) {
   if (selectedKb.value === id) return
   selectedKb.value = id
   loadPapers()
 }
 
-async function handleCreateKb() {
-  const name = newKbName.value.trim()
-  if (!name || kbBusy.value) return
-  kbBusy.value = true
+async function handleCreateKb(name, closeForm) {
   try {
-    const created = await createKnowledgeBase(name)
-    await loadKbs()
-    showNewKb.value = false
-    newKbName.value = ''
-    // 建库后自动选中新库，可直接验证「建库后出现在列表」
-    if (created?.id != null) {
-      selectedKb.value = String(created.id)
-    }
+    const created = await createKb(name)
+    if (!created) return
+    closeForm?.()
     await loadPapers()
     toast.info(`已创建知识库「${name}」`)
   } catch (error) {
     toast.error(error.message || '创建知识库失败')
-  } finally {
-    kbBusy.value = false
   }
-}
-
-function cancelNewKb() {
-  showNewKb.value = false
-  newKbName.value = ''
 }
 
 async function handleRenameKb(kb) {
@@ -283,15 +262,11 @@ async function handleRenameKb(kb) {
   if (next === null) return
   const name = next.trim()
   if (!name || name === kb.name) return
-  kbBusy.value = true
   try {
-    await renameKnowledgeBase(kb.id, name)
-    await loadKbs()
-    toast.info('已改名')
+    const ok = await renameKb(kb, name)
+    if (ok) toast.info('已改名')
   } catch (error) {
     toast.error(error.message || '改名失败')
-  } finally {
-    kbBusy.value = false
   }
 }
 
@@ -302,20 +277,13 @@ async function handleDeleteKb(kb) {
     `删除「${kb.name}」后，库内 ${count} 篇文献将移至「未分类」。确定删除？`
   )
   if (!ok) return
-  kbBusy.value = true
   try {
-    await deleteKnowledgeBase(kb.id)
-    // 若删的是当前选中的库，切回「全部」，避免停留在已不存在的库上
-    if (selectedKb.value === String(kb.id)) {
-      selectedKb.value = ''
-    }
-    await loadKbs()
+    const deleted = await deleteKb(kb)
+    if (!deleted) return
     await loadPapers()
     toast.info(`已删除知识库「${kb.name}」`)
   } catch (error) {
     toast.error(error.message || '删除失败')
-  } finally {
-    kbBusy.value = false
   }
 }
 
@@ -336,7 +304,7 @@ function openPaper(paper) {
 }
 
 onMounted(async () => {
-  await loadKbs()
+  await reloadKbs()
   await loadPapers()
   startPolling()
 })
@@ -423,68 +391,15 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- #157 知识库栏：新建 / 改名 / 删除 + 按库筛选；「未分类」固定可见不可改删 -->
-      <section class="kb-bar" aria-label="知识库">
-        <div class="kb-list">
-          <button
-            class="kb-chip"
-            :class="{ 'is-active': selectedKb === '' }"
-            type="button"
-            @click="selectKb('')"
-          >
-            <span class="kb-name">全部文献</span>
-          </button>
-          <button
-            v-for="kb in kbList"
-            :key="kb.id"
-            class="kb-chip"
-            :class="{ 'is-active': selectedKb === String(kb.id) }"
-            type="button"
-            @click="selectKb(String(kb.id))"
-          >
-            <span class="kb-name">{{ kb.name }}</span>
-            <span class="kb-count">{{ kb.paperCount ?? 0 }}</span>
-            <span v-if="!kb.isDefault" class="kb-actions" @click.stop>
-              <button
-                class="kb-icon"
-                type="button"
-                title="改名"
-                :disabled="kbBusy"
-                @click="handleRenameKb(kb)"
-              >✎</button>
-              <button
-                class="kb-icon"
-                type="button"
-                title="删除"
-                :disabled="kbBusy"
-                @click="handleDeleteKb(kb)"
-              >🗑</button>
-            </span>
-          </button>
-        </div>
-        <div class="kb-new">
-          <button
-            v-if="!showNewKb"
-            class="btn btn-ghost btn-sm"
-            type="button"
-            :disabled="kbBusy"
-            @click="showNewKb = true"
-          >
-            + 新建库
-          </button>
-          <form v-else class="kb-new-form" @submit.prevent="handleCreateKb">
-            <input
-              v-model="newKbName"
-              type="text"
-              placeholder="知识库名称"
-              maxlength="30"
-              autofocus
-            />
-            <button class="btn btn-primary btn-sm" type="submit" :disabled="kbBusy">创建</button>
-            <button class="btn btn-ghost btn-sm" type="button" @click="cancelNewKb">取消</button>
-          </form>
-        </div>
-      </section>
+      <KnowledgeBaseBar
+        :kb-list="kbList"
+        :selected-kb="selectedKb"
+        :busy="kbBusy"
+        @select="handleSelectKb"
+        @create="handleCreateKb"
+        @rename="handleRenameKb"
+        @remove="handleDeleteKb"
+      />
 
       <!-- 加载中 -->
       <section v-if="loading" class="state-card">
@@ -591,128 +506,6 @@ onUnmounted(() => {
 <style scoped>
 .library-page {
   padding: 56px 0 80px;
-}
-
-/* #157 知识库栏 */
-.kb-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 22px;
-}
-
-.kb-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.kb-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--paper);
-  color: var(--ink-2);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all var(--dur-2) var(--ease);
-}
-
-.kb-chip:hover {
-  border-color: var(--line-2);
-  color: var(--ink);
-}
-
-.kb-chip.is-active {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
-}
-
-.kb-name {
-  font-weight: 500;
-}
-
-.kb-count {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  opacity: 0.75;
-}
-
-.kb-chip.is-active .kb-count {
-  opacity: 0.9;
-}
-
-.kb-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 2px;
-}
-
-.kb-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: inherit;
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0.6;
-  transition: opacity var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
-}
-
-.kb-icon:hover:not(:disabled) {
-  opacity: 1;
-  background: rgb(255 255 255 / 18%);
-}
-
-.kb-chip:not(.is-active) .kb-icon:hover:not(:disabled) {
-  background: var(--line);
-}
-
-.kb-icon:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
-}
-
-.kb-new {
-  flex: none;
-}
-
-.kb-new-form {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.kb-new-form input {
-  height: 30px;
-  width: 140px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--paper);
-  color: var(--ink);
-  font-size: 12px;
-  outline: none;
-}
-
-.kb-new-form input:focus {
-  border-color: var(--accent);
 }
 
 .library-tools {

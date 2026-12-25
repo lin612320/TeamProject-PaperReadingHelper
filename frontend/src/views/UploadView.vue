@@ -1,7 +1,8 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { uploadPaper, getParseFailureInfo, listKnowledgeBases } from '../api/papers'
+import { uploadPaper, getParseFailureInfo } from '../api/papers'
+import { useKnowledgeBases } from '../composables/useKnowledgeBases'
 
 const router = useRouter()
 
@@ -17,22 +18,9 @@ const isDragging = ref(false)
 const fileInputRef = ref(null)
 
 // #157 上传时选择存入的知识库，默认「未分类」
-const kbList = ref([])
-const selectedKb = ref('')
+const { kbList, selectedKb, loadKbs } = useKnowledgeBases({ selectDefault: true })
 
-async function loadKbs() {
-  try {
-    kbList.value = await listKnowledgeBases()
-    if (!selectedKb.value) {
-      const def = kbList.value.find((k) => k.isDefault)
-      if (def) selectedKb.value = String(def.id)
-    }
-  } catch {
-    // 库列表加载失败不阻断上传，默认进「未分类」
-  }
-}
-
-onMounted(loadKbs)
+onMounted(() => loadKbs({ silent: true }))
 
 function humanSize(bytes) {
   if (!bytes && bytes !== 0) return '—'

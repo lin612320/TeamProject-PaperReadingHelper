@@ -1,27 +1,15 @@
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { searchPapers, importPaper, listKnowledgeBases } from '../api/papers'
+import { searchPapers, importPaper } from '../api/papers'
+import { useKnowledgeBases } from '../composables/useKnowledgeBases'
 
 const router = useRouter()
 
 // #157 导入时选择目标知识库，默认「未分类」
-const kbList = ref([])
-const selectedKb = ref('')
+const { kbList, selectedKb, loadKbs } = useKnowledgeBases({ selectDefault: true })
 
-async function loadKbs() {
-  try {
-    kbList.value = await listKnowledgeBases()
-    if (!selectedKb.value) {
-      const def = kbList.value.find((k) => k.isDefault)
-      if (def) selectedKb.value = String(def.id)
-    }
-  } catch {
-    // 加载失败不阻断导入，默认进「未分类」
-  }
-}
-
-onMounted(loadKbs)
+onMounted(() => loadKbs({ silent: true }))
 
 const keyword = ref('')
 const source = ref('arxiv')
