@@ -258,13 +258,18 @@ export function uploadPaper(file, onProgress, kbId = null) {
   })
 }
 
-// 针对单篇论文提问（25 秒超时，超过则中止并抛错）
+// 提问（25 秒超时，超过则中止并抛错）
 // aiConfig 可选，包含用户在设置页配置的 apiKey/baseUrl/model
-export async function askQuestion(paperId, question, aiConfig = null) {
+// paperIds 可选（#178 多文献问答，1–5 篇）：传则后端以 paperIds 为准、忽略 paperId；
+// 不传时 payload 与 1.3.5 单篇逐字一致，保证回归行为不变。
+export async function askQuestion(paperId, question, aiConfig = null, paperIds = null) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), 25000)
 
   const payload = { paperId, question }
+  if (Array.isArray(paperIds) && paperIds.length > 0) {
+    payload.paperIds = paperIds
+  }
   if (aiConfig) {
     payload.apiKey = aiConfig.apiKey
     payload.baseUrl = aiConfig.baseUrl
