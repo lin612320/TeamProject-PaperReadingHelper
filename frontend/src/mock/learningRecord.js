@@ -33,7 +33,8 @@ export function previewRecords(today, monday, shift, empty) {
   return {
     calendar: async () => ({ items }),
     day: async date => ({ date, items: days.get(date) ?? [] }),
-    weekly: async () => ({ items: reports }),
-    report: async id => reports.find(report => report.id === id),
+    current: async () => ({ weekStart: monday, ongoing: true, empty, stats: reports[0].stats }),
+    weekly: async () => ({ items: reports.slice(1) }),
+    report: async id => reports.slice(1).find(report => report.id === id),
   }
 }

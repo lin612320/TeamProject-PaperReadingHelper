@@ -113,7 +113,7 @@ export function useReadingPosition(paperId, user, container, canvases) {
     return best
   }
 
-  function scrollToBox(box) {
+  function scrollToBox(box, left) {
     const el = container.value
     const canvas = canvases.get(box.page)
     if (!el || !canvas) return
@@ -122,7 +122,7 @@ export function useReadingPosition(paperId, user, container, canvases) {
     const center = (box.bboxX0 + box.bboxX1) / 2
     el.scrollTo({
       top: el.scrollTop + rect.top + canvas.clientTop - viewport.top + box.bboxY0 * canvas.clientHeight - 40,
-      left: el.scrollLeft + rect.left + canvas.clientLeft - viewport.left + center * canvas.clientWidth - el.clientWidth / 2,
+      left: left ?? (el.scrollLeft + rect.left + canvas.clientLeft - viewport.left + center * canvas.clientWidth - el.clientWidth / 2),
       behavior: 'instant',
     })
     // 主动回跳时同一高度可能看见另一栏，等用户滚动再恢复可见块判定。

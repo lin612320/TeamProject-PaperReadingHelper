@@ -24,6 +24,7 @@ const calendarError = ref(false)
 const calendarEl = ref(null)
 const selected = ref('')
 const reports = ref([])
+const currentReport = ref(null)
 const listError = ref(false)
 const weekIndex = ref(0)
 const weeks = computed(() => {
@@ -64,13 +65,19 @@ const periods = computed(() => {
   return result
 })
 const period = computed(() => periods.value[weekIndex.value])
-const hasRecords = computed(() => days.value.size || reports.value.some(item => !item.empty))
+const hasRecords = computed(() =>
+  days.value.size || currentReport.value?.empty === false || reports.value.some(item => !item.empty)
+)
 
 async function load() {
   loading.value = true
   weekIndex.value = 0
   selected.value = ''
-  const [calendar, weekly] = await Promise.allSettled([api.calendar(from, today), api.weekly()])
+  const [calendar, weekly, current] = await Promise.allSettled([
+    api.calendar(from, today), api.weekly(), api.current(),
+  ])
+  // 本周实时统计没有周报 ID，不能用最新一期历史周报代替。
+  currentReport.value = current.value?.weekStart === monday ? current.value : null
   calendarError.value = calendar.status === 'rejected'
   listError.value = weekly.status === 'rejected'
   const items = calendar.value?.items ?? []
@@ -111,8 +118,12 @@ function useDetail(key, fetchDetail) {
 const { state: detail, reload: retryDay } = useDetail(selected, date => api.day(date))
 const activePeriod = computed(() => loading.value || !hasRecords.value ? null : period.value)
 const { state: report, reload: retryWeek } = useDetail(activePeriod, async item => {
-  if (item.empty) return { empty: true }
-  if (item.id != null) return api.report(item.id)
+  if (item.weekStart === monday) {
+    if (currentReport.value) return currentReport.value
+  } else {
+    if (item.empty) return { empty: true }
+    if (item.id != null) return api.report(item.id)
+  }
   // 缺少周报时，按每篇在这一周累计满 60 秒去重。日历无法推算问答次数。
   if (calendarError.value) throw new Error('日历不可用')
   const end = shift(item.weekStart, 7)
@@ -141,7 +152,7 @@ const { state: report, reload: retryWeek } = useDetail(activePeriod, async item 
       </div>
 
       <div v-if="loading" class="state-card" role="status">正在加载学习记录…</div>
-      <div v-else-if="!hasRecords && calendarError" class="state-card is-error" role="alert">
+      <div v-else-if="!hasRecords && (calendarError || listError || !currentReport)" class="state-card is-error" role="alert">
         <h2>学习记录暂时无法加载</h2>
         <button class="btn btn-ghost" @click="load">重新加载</button>
       </div>
@@ -162,8 +173,8 @@ const { state: report, reload: retryWeek } = useDetail(activePeriod, async item 
           <p class="range">{{ weekIndex ? '历史周报' : '本周' }} · {{ period.weekStart }} 至 {{ shift(period.weekStart, 6) }}</p>
           <div aria-live="polite">
             <p v-if="report.loading">正在加载周报…</p>
-            <p v-else-if="report.error">周报加载失败 <button class="return-link" @click="retryWeek">重试</button></p>
-            <p v-else-if="report.data?.empty">本周没有学习记录</p>
+            <p v-else-if="report.error">周报加载失败 <button class="return-link" @click="weekIndex ? retryWeek() : load()">重试</button></p>
+            <p v-else-if="report.data?.empty">{{ weekIndex ? '这一周' : '本周' }}没有学习记录</p>
             <p v-else-if="report.data?.noReading">这一周没有阅读记录</p>
             <template v-else-if="report.data?.stats">
               <div class="stats-grid">
@@ -180,10 +191,11 @@ const { state: report, reload: retryWeek } = useDetail(activePeriod, async item 
                   <span class="stat-num">{{ report.data.stats.qaCount ?? '—' }}</span>
                 </article>
               </div>
-              <p v-if="report.data.stats.qaCount == null" class="note">阅读数据来自日历，问答次数暂不可用。</p>
+              <p v-if="weekIndex && report.data.stats.qaCount == null" class="note">阅读数据来自日历，问答次数暂不可用。</p>
             </template>
           </div>
-          <p v-if="listError" class="note">暂时无法获取正式周报 <button class="return-link" @click="load">重试</button></p>
+          <p v-if="!weekIndex && !currentReport && report.data" class="note">本周实时统计暂不可用，仅显示日历中的阅读数据。 <button class="return-link" @click="load">重试</button></p>
+          <p v-if="listError" class="note">暂时无法获取历史周报 <button class="return-link" @click="load">重试</button></p>
         </section>
 
         <section class="panel" aria-label="阅读日历">
