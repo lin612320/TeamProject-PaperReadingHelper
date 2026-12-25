@@ -638,6 +638,20 @@ function isValidPage(page) {
   return Number.isFinite(n) && n >= 1 && n <= pageCount.value
 }
 
+// #179 多文献引用：cite.paperId 有值且不等于当前篇 → 跨篇，不支持跳转（不新增跨篇跳转）
+function isCitationCrossPaper(cite) {
+  if (!cite || cite.paperId == null) return false
+  return String(cite.paperId) !== String(paperId)
+}
+
+// 引用页码按钮的 tooltip：跨篇提示不支持跳转，其余保持原「跳转到第 N 页」
+function citeSourceTip(cite) {
+  if (isCitationCrossPaper(cite)) {
+    return `来自《${cite.paperTitle || '其他文献'}》，暂不支持跨篇跳转`
+  }
+  return `跳转到第 ${cite.page} 页`
+}
+
 /**
  * 把 citation 的归一化 bbox 转成相对页面的 CSS 百分比。
  * 无效 / 四字段为 null / 面积过小 → 返回 null，调用方退回“只跳页不画框”。
@@ -1554,11 +1568,16 @@ onBeforeUnmount(() => {
                         :key="ci"
                         class="cite"
                       >
+                        <div v-if="cite.paperTitle" class="cite-source" :title="cite.paperTitle">
+                          <span class="cite-source-dot" aria-hidden="true"></span>
+                          <span class="cite-source-name">{{ cite.paperTitle }}</span>
+                        </div>
                         <button
                           type="button"
                           class="cite-page"
-                          :disabled="!pageCount || pdfLoading || !isValidPage(cite.page)"
-                          :title="`跳转到第 ${cite.page} 页`"
+                          :class="{ 'is-cross': isCitationCrossPaper(cite) }"
+                          :disabled="!pageCount || pdfLoading || !isValidPage(cite.page) || isCitationCrossPaper(cite)"
+                          :title="citeSourceTip(cite)"
                           @click="jumpToCitation(cite)"
                         >
                           第 {{ cite.page }} 页
@@ -2509,6 +2528,38 @@ onBeforeUnmount(() => {
 .cite-page:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+.cite-page.is-cross {
+  background: var(--line);
+  color: var(--ink-3);
+}
+
+.cite-source {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 5px;
+  max-width: 100%;
+}
+
+.cite-source-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.cite-source-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-2);
 }
 
 .cite-snippet {
