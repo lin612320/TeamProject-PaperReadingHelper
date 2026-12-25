@@ -57,7 +57,8 @@ const pdfErrorMessage = ref('')
 const usingSample = ref(false)
 const pageCount = ref(0)
 const renderedPages = ref(0)
-const scale = ref(1.4)
+const DEFAULT_SCALE = 1.15
+const scale = ref(DEFAULT_SCALE)
 const pdfDoc = shallowRef(null)
 const pageGeometry = new Map()
 
@@ -220,6 +221,32 @@ const ZOOM_MAX = 2.5
 const ZOOM_STEP = 0.25
 
 const scrollContainer = ref(null)
+const readerFrame = ref(null)
+const stageInner = ref(null)
+const fullscreen = ref(false)
+const expandInWindow = ref(false)
+
+function syncFullscreen() {
+  fullscreen.value = document.fullscreenElement === readerFrame.value
+}
+
+function exitWindowMode(event) {
+  if (event.key === 'Escape') expandInWindow.value = false
+}
+
+async function toggleFullscreen() {
+  if (expandInWindow.value) {
+    expandInWindow.value = false
+    return
+  }
+  try {
+    if (fullscreen.value) await document.exitFullscreen()
+    else await readerFrame.value.requestFullscreen()
+  } catch {
+    // 嵌入窗口等环境可能禁用浏览器全屏，仍可铺满当前标签页。
+    expandInWindow.value = !document.fullscreenElement
+  }
+}
 const pageEls = new Map()
 const currentPage = ref(1)
 const pageInput = ref(1)
@@ -234,7 +261,7 @@ const currentColumn = ref('')
 let scrollRafId = 0
 
 const zoomLevels = computed(() =>
-  [...new Set([0.5, 0.75, 1, 1.25, 1.4, 1.5, 1.75, 2, 2.25, 2.5, scale.value])].sort((a, b) => a - b)
+  [...new Set([0.5, 0.75, 1, DEFAULT_SCALE, 1.25, 1.4, 1.5, 1.75, 2, 2.25, 2.5, scale.value])].sort((a, b) => a - b)
 )
 const canPrev = computed(() => !pdfLoading.value && currentPage.value > 1)
 const canNext = computed(() => !pdfLoading.value && currentPage.value < pageCount.value)
@@ -385,8 +412,15 @@ async function loadDocument() {
     const anchor = await saved
     if (doc !== pdfDoc.value) return
     await nextTick()
-    if (anchor && !scrollContainer.value?.scrollTop) restoreAnchor(scrollContainer.value, anchor)
-    else updateCurrentPage()
+    const container = scrollContainer.value
+    if (!container) return
+    // 首次打开时横向居中，纵向仍恢复阅读进度。加载期间已滚动则保留用户位置。
+    if (!container.scrollTop && !container.scrollLeft) {
+      const centerLeft = Math.max(0, (container.scrollWidth - container.clientWidth) / 2)
+      if (anchor) restoreAnchor(container, anchor, centerLeft)
+      else container.scrollLeft = centerLeft
+    }
+    if (!position.pinnedBox()) updateCurrentPage()
     scheduleVisibleRender()
   } catch (error) {
     const friendly = formatPdfError(error)
@@ -755,11 +789,11 @@ function captureAnchor(container) {
   }
 }
 
-function restoreAnchor(container, anchor) {
+function restoreAnchor(container, anchor, left) {
   if (!container || !anchor) return
   currentPage.value = anchor.page
   if (anchor.bboxY0 != null) {
-    position.scrollToBox(anchor)
+    position.scrollToBox(anchor, left)
     updateColumn()
     scheduleVisibleRender()
     return
@@ -767,7 +801,7 @@ function restoreAnchor(container, anchor) {
   const el = pageEls.get(anchor.page)
   if (!el) return
   container.scrollTop = Math.max(0, pageOffsetTop(el, container) + anchor.ratio * (el.offsetHeight || 1))
-  container.scrollLeft = anchor.left
+  container.scrollLeft = left ?? anchor.left
 }
 
 function returnToReading() {
@@ -785,18 +819,33 @@ function changeZoom(delta) {
   zoomDebounceTimer = setTimeout(flushZoom, 180)
 }
 
-async function flushZoom() {
+// 按当前页旋转后的宽度计算。混排文档中更宽的其他页面仍可横向滚动。
+function fitWidth() {
+  const canvas = canvasEls.get(currentPage.value)
+  const width = stageInner.value?.clientWidth
+  const renderedScale = bitmapScale.get(currentPage.value)
+  if (!canvas?.width || !width || !renderedScale || zooming.value || pdfLoading.value) return
+  clearTimeout(zoomDebounceTimer)
+  const target = Math.floor((width - 2 * canvas.clientLeft) * renderedScale * 100 / canvas.width) / 100
+  pendingZoomDelta = target - scale.value
+  flushZoom(true)
+}
+
+async function flushZoom(centerPage = false) {
   const delta = pendingZoomDelta
   pendingZoomDelta = 0
-  if (!delta || pdfLoading.value || !pdfDoc.value) return
+  if (pdfLoading.value || !pdfDoc.value) return
 
   const next = Math.min(
     ZOOM_MAX,
-    Math.max(ZOOM_MIN, Math.round((scale.value + delta) * 100) / 100)
+    Math.max(centerPage ? 0.1 : ZOOM_MIN, Math.round((scale.value + delta) * 100) / 100)
   )
-  if (next === scale.value) return
-
   const container = scrollContainer.value
+  if (!container) return
+  if (next === scale.value) {
+    if (centerPage) container.scrollLeft = (container.scrollWidth - container.clientWidth) / 2
+    return
+  }
   const anchor = position.pinnedBox() ?? captureAnchor(container)
 
   const epoch = ++renderEpoch
@@ -812,7 +861,7 @@ async function flushZoom() {
   try {
     await renderPage(currentPage.value, epoch)
     await nextTick()
-    restoreAnchor(container, anchor)
+    restoreAnchor(container, anchor, centerPage ? (container.scrollWidth - container.clientWidth) / 2 : undefined)
     // 当前页文字层延后补
     ensureTextLayer(currentPage.value, epoch)
   } catch (error) {
@@ -1126,6 +1175,8 @@ function handleVisibilityChange() {
 }
 
 onMounted(async () => {
+  document.addEventListener('fullscreenchange', syncFullscreen)
+  document.addEventListener('keydown', exitWindowMode)
   await loadPaper()
   if (disposed) return
   await loadDocument()
@@ -1142,6 +1193,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', syncFullscreen)
+  document.removeEventListener('keydown', exitWindowMode)
   disposed = true
   renderEpoch++
   document.removeEventListener('mouseup', handleDocumentMouseUp)
@@ -1183,91 +1236,74 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="reader-page">
+  <div class="reader-page" :class="{ 'window-mode': expandInWindow }">
     <div class="container reader-container">
-      <div class="reader-frame">
+      <div ref="readerFrame" class="reader-frame">
         <!-- 顶部工具条 -->
-        <div class="reader-chrome">
-          <RouterLink
-            class="chrome-btn"
-            to="/library"
-            title="返回文献列表"
-            aria-label="返回文献列表"
-          >
-            ←
-          </RouterLink>
+        <div class="reader-chrome" role="group" aria-label="PDF 阅读工具">
+          <div class="doc-info">
+            <RouterLink class="tool" to="/library" title="返回文献库" aria-label="返回文献库">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+            </RouterLink>
+            <svg class="doc-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8m-8 4h5"/>
+            </svg>
+            <span class="chrome-title" :title="paper?.title">{{ paper?.title || '未命名文献' }}</span>
+          </div>
 
-          <span class="chrome-title">
-            <span class="chrome-tag">PDF</span>
-            {{ paper?.title || '未命名文献' }}
-          </span>
-
-          <span v-if="pageCount" class="chrome-tools">
-            <button v-if="returnAnchor" type="button" class="reading-return" @click="returnToReading">返回原段</button>
-            <span v-if="progress != null" class="page-total" aria-label="阅读进度">{{ progress }}%</span>
-            <button
-              class="tool"
-              type="button"
-              title="上一页"
-              :disabled="!canPrev"
-              @click="goToPage(currentPage - 1)"
-            >
-              ‹
+          <div v-if="pageCount" class="chrome-tools">
+            <button class="tool" type="button" title="上一页" aria-label="上一页"
+              :disabled="!canPrev" @click="goToPage(currentPage - 1)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
             </button>
-
-            <input
-              v-model.number="pageInput"
-              class="page-pill"
-              type="number"
-              min="1"
-              :max="pageCount"
-              inputmode="numeric"
-              title="输入页码后按回车跳转"
-              aria-label="跳转页码"
-              @focus="editingPage = true; $event.target.select()"
-              @blur="commitPageInput"
-              @keydown.enter.prevent="commitPageInput"
-            />
+            <input v-model.number="pageInput" class="page-pill" type="number" min="1" :max="pageCount"
+              inputmode="numeric" title="输入页码后按回车跳转" aria-label="跳转页码"
+              @focus="editingPage = true; $event.target.select()" @blur="commitPageInput"
+              @keydown.enter.prevent="commitPageInput" />
             <span class="page-total">/ {{ pageCount }}</span>
-            <span v-if="currentColumn" class="column-badge">{{ currentColumn }}</span>
-
-            <button
-              class="tool"
-              type="button"
-              title="下一页"
-              :disabled="!canNext"
-              @click="goToPage(currentPage + 1)"
-            >
-              ›
+            <button class="tool" type="button" title="下一页" aria-label="下一页"
+              :disabled="!canNext" @click="goToPage(currentPage + 1)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
             </button>
-
             <span class="chrome-divider"></span>
-
-            <span class="zoom-group">
-              <button
-                class="tool"
-                type="button"
-                title="缩小"
-                :disabled="!canZoomOut"
-                @click="changeZoom(-ZOOM_STEP)"
-              >
-                −
-              </button>
+            <button class="tool" type="button" title="缩小" aria-label="缩小"
+              :disabled="!canZoomOut" @click="changeZoom(-ZOOM_STEP)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+            </button>
+            <label class="zoom-field">
               <select class="zoom-txt" aria-label="缩放比例" :value="scale"
                 :disabled="pdfLoading || zooming" @change="changeZoom(Number($event.target.value) - scale)">
                 <option v-for="level in zoomLevels" :key="level" :value="level">{{ Math.round(level * 100) }}%</option>
               </select>
-              <button
-                class="tool"
-                type="button"
-                title="放大"
-                :disabled="!canZoomIn"
-                @click="changeZoom(ZOOM_STEP)"
-              >
-                +
-              </button>
-            </span>
-          </span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </label>
+            <button class="tool" type="button" title="放大" aria-label="放大"
+              :disabled="!canZoomIn" @click="changeZoom(ZOOM_STEP)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+            </button>
+          </div>
+
+          <div class="chrome-actions">
+            <span v-if="currentColumn" class="column-badge">{{ currentColumn }}</span>
+            <button v-if="returnAnchor" type="button" class="reading-return" @click="returnToReading">返回原段</button>
+            <button class="tool fit-width" type="button" title="适应当前页宽度" aria-label="适应宽度"
+              :disabled="pdfLoading || zooming || !pageCount" @click="fitWidth">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4v16M22 4v16M5 12h14m-10-4-4 4 4 4m6-8 4 4-4 4"/></svg>
+              <span>适应宽度</span>
+            </button>
+            <span class="chrome-divider"></span>
+            <button class="tool" type="button" :title="fullscreen || expandInWindow ? '退出全屏 (Esc)' : '全屏阅读'"
+              :aria-label="fullscreen || expandInWindow ? '退出全屏' : '全屏阅读'" @click="toggleFullscreen">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path v-if="fullscreen || expandInWindow" d="M9 3v6H3m18 0h-6V3M3 15h6v6m6 0v-6h6"/>
+                <path v-else d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/>
+              </svg>
+            </button>
+          </div>
+          <div v-if="progress != null" class="reading-progress" role="progressbar" aria-label="阅读进度"
+            :aria-valuenow="progress" :title="`阅读进度 ${progress}%`">
+            <span :style="{ width: progress + '%' }"></span>
+          </div>
         </div>
 
         <div class="reader-body">
@@ -1304,7 +1340,7 @@ onBeforeUnmount(() => {
               <p>正在加载文献信息…</p>
             </div>
 
-            <div v-else class="stage-inner">
+            <div v-else ref="stageInner" class="stage-inner">
               <p v-if="pdfLoading" class="loading-tip" role="status">
                 {{
                   zooming
@@ -1576,125 +1612,107 @@ onBeforeUnmount(() => {
 }
 
 /* ---------------- 顶部工具条 ---------------- */
+.reader-page.window-mode {
+  top: 0;
+  z-index: 60;
+  padding: 0;
+}
+
+.window-mode .reader-container { width: 100%; }
+
+.window-mode .reader-frame, .reader-frame:fullscreen {
+  border: 0;
+  border-radius: 0;
+}
+
 .reader-chrome {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  height: 52px;
   flex: none;
-  padding: 0 14px;
+  min-height: 50px;
+  padding: 7px 14px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
-.chrome-btn {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex: none;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  color: var(--ink-2);
-  font-size: 14px;
-  line-height: 1;
-  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
-}
-
-.chrome-btn:hover {
-  border-color: var(--accent);
-  color: var(--ink);
-}
-
-.chrome-title {
+.doc-info, .chrome-tools, .chrome-actions, .reader-chrome .tool {
   display: flex;
   align-items: center;
-  gap: 8px;
-  max-width: 40%;
-  min-width: 0;
+  gap: 6px;
+}
+
+.chrome-tools { gap: 3px; }
+.chrome-actions { grid-column: 3; justify-content: flex-end; }
+
+.reader-chrome svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.doc-icon { color: var(--accent); margin-left: 5px; }
+
+.chrome-title {
   overflow: hidden;
-  font-size: 12.5px;
-  line-height: 1.4;
+  font-weight: 500;
   color: var(--ink);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chrome-tag {
+.reader-chrome .tool, .reading-return {
+  justify-content: center;
   flex: none;
-  padding: 2px 4px;
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  color: var(--ink-3);
-  font-family: var(--mono);
-  font-size: 8px;
-  letter-spacing: 0.1em;
-}
-
-.chrome-tools {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  color: var(--ink-3);
-}
-
-.reading-return {
+  min-width: 32px;
+  height: 32px;
+  border-radius: 6px;
   white-space: nowrap;
-  color: var(--accent);
+  transition: background var(--dur-1), color var(--dur-1);
+}
+
+.reading-return, .fit-width {
+  padding: 0 7px;
   font-size: 12px;
 }
 
-.chrome-tools .tool {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 4px;
-  color: var(--ink-2);
-  font-size: 13px;
-  line-height: 1;
-  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
-}
+.reading-return { color: var(--accent); }
 
-.chrome-tools .tool:hover:not(:disabled) {
-  background: rgb(27 24 20 / 6%);
+.reader-chrome .tool:hover:not(:disabled), .reading-return:hover, .zoom-txt:hover {
+  background: var(--paper-deep);
   color: var(--ink);
 }
 
-.chrome-tools .tool:disabled {
-  cursor: not-allowed;
-  opacity: 0.35;
+.reader-chrome :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.reader-chrome :disabled { cursor: not-allowed; opacity: 0.4; }
+
+.page-pill, .zoom-txt {
+  height: 28px;
+  border-radius: 5px;
+  text-align: center;
+  color: var(--ink);
+  background: var(--surface);
 }
 
 .page-pill {
-  width: 56px;
-  height: 26px;
-  padding: 0 6px;
+  width: 44px;
+  padding: 0 2px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--ink);
-  font-family: var(--mono);
-  font-size: 10px;
-  text-align: center;
-  cursor: text;
-  outline: none;
   appearance: textfield;
-  transition: border-color var(--dur-1) var(--ease),
-    box-shadow var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
-}
-
-.page-pill:hover {
-  border-color: var(--line-2);
-  background: var(--paper);
-}
-
-.page-pill:focus {
-  border-color: var(--accent);
-  background: var(--surface);
-  box-shadow: 0 0 0 3px rgb(178 58 42 / 10%);
 }
 
 .page-pill::-webkit-outer-spin-button,
@@ -1703,50 +1721,70 @@ onBeforeUnmount(() => {
   appearance: none;
 }
 
-.page-total,
-.zoom-txt {
-  font-family: var(--mono);
-  font-size: 9.5px;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
+.page-total { margin: 0 3px; white-space: nowrap; color: var(--ink-3); }
 
-/* #61：当前栏徽标 */
 .column-badge {
   padding: 2px 7px;
-  border: 1px solid rgb(178 58 42 / 30%);
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent-2);
-  font-family: var(--mono);
-  font-size: 9px;
-  line-height: 1.4;
-  letter-spacing: 0.06em;
+  font-size: 11px;
   white-space: nowrap;
 }
 
-.zoom-group {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+.zoom-field { position: relative; }
+.zoom-txt {
+  appearance: none;
+  width: 72px;
+  padding: 0 20px 0 5px;
+  border: 0;
+  cursor: pointer;
 }
 
-.zoom-txt {
-  min-width: 60px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 3px;
-  font-size: 12px;
-  text-align: center;
+.zoom-field svg {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translateY(-50%);
+  pointer-events: none;
 }
 
 .chrome-divider {
   width: 1px;
-  height: 16px;
-  margin: 0 4px;
+  height: 18px;
+  margin: 0 5px;
   background: var(--line);
+}
+
+.reading-progress {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 6px;
+  display: flex;
+  align-items: end;
+}
+
+.reading-progress span {
+  height: 2px;
+  background: var(--accent);
+  transition: width var(--dur-2) var(--ease);
+}
+
+@media (max-width: 1024px) {
+  .fit-width span, .chrome-actions .chrome-divider { display: none; }
+  .reader-chrome { padding-inline: 8px; gap: 6px; }
+  .chrome-actions { gap: 2px; }
+}
+
+@media (max-width: 740px) {
+  .reader-chrome { grid-template-columns: minmax(0, 1fr) auto; }
+  .chrome-actions { grid-column: 2; grid-row: 1; }
+  .chrome-tools { grid-column: 1 / -1; grid-row: 2; justify-content: center; gap: 1px; }
+  .chrome-tools .tool { min-width: 28px; }
+  .chrome-tools .chrome-divider { margin-inline: 2px; }
+  .doc-icon { display: none; }
 }
 
 /* ---------------- 主体三栏 ---------------- */
@@ -2552,9 +2590,6 @@ onBeforeUnmount(() => {
     grid-template-columns: 40px minmax(0, 1fr) 310px;
   }
 
-  .chrome-title {
-    max-width: 32%;
-  }
 }
 
 @media (max-width: 1024px) {
@@ -2584,10 +2619,6 @@ onBeforeUnmount(() => {
   .qa-panel {
     border-top: 1px solid var(--line);
     border-left: 0;
-  }
-
-  .chrome-title {
-    display: none;
   }
 
   .page-stage {

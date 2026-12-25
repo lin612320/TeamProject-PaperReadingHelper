@@ -118,6 +118,7 @@ async function request(url, signal) {
 export const learningRecords = {
   calendar: (from, to) => request(`/api/stats/calendar?from=${from}&to=${to}`),
   day: date => request(`/api/stats/day?date=${date}`),
+  current: () => request('/api/weekly/current'),
   weekly: () => request('/api/weekly?limit=52'),
   report: id => request(`/api/weekly/${encodeURIComponent(id)}`),
 }
