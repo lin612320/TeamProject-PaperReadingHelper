@@ -7,12 +7,6 @@ function hasBox(box) {
     && box.bboxY0 >= 0 && box.bboxY0 < box.bboxY1 && box.bboxY1 <= 1
 }
 
-function column(box) {
-  if (box.bboxX1 <= 0.52 && box.bboxX0 < 0.4) return '左栏'
-  if (box.bboxX0 >= 0.48 && box.bboxX1 > 0.6) return '右栏'
-  return ''
-}
-
 export function useReadingPosition(paperId, user, container, canvases) {
   const owner = user?.id ?? user?.userId ?? user?.username
   const key = owner == null ? null : `papermind:position:${owner}:${paperId}`
@@ -82,17 +76,6 @@ export function useReadingPosition(paperId, user, container, canvases) {
     } catch {
       // 浏览器禁用本地存储时仍可在当前阅读器中回跳。
     }
-  }
-
-  function columnLabel() {
-    const box = current.value
-    if (!box) return ''
-    const side = column(box)
-    if (!side) return ''
-    for (const other of pages.get(box.page).values()) {
-      if (column(other) && column(other) !== side) return side
-    }
-    return ''
   }
 
   // 引用中的 chunkId 是数据库主键，不能当作本文的 chunkIndex。
@@ -174,5 +157,5 @@ export function useReadingPosition(paperId, user, container, canvases) {
     return last
   }
 
-  return { current, progress, load, fetchPage, update, columnLabel, scrollToBox, pinnedBox }
+  return { current, progress, load, fetchPage, update, scrollToBox, pinnedBox }
 }

@@ -221,9 +221,6 @@ async function ensureTextLayer(pageNumber, epoch = renderEpoch) {
   const pageWidth = meta?.pageWidth ?? viewport.width / viewport.scale
   textLayerEl.style.setProperty('--total-scale-factor', canvas.clientWidth / pageWidth)
   alignRotatedCitation(pageNumber)
-  requestAnimationFrame(() => {
-    if (pageNumber === currentPage.value) updateColumn()
-  })
 }
 
 // ===== #6 翻页 / 缩放 =====
@@ -312,7 +309,6 @@ const zooming = ref(false)
 const position = useReadingPosition(paperId, auth.value.user, scrollContainer, canvasEls)
 const { progress } = position
 const returnAnchor = shallowRef(null)
-const currentColumn = ref('')
 
 let scrollRafId = 0
 
@@ -438,7 +434,6 @@ async function loadDocument() {
   clearTextLayers()
   currentPage.value = 1
   pageInput.value = 1
-  currentColumn.value = ''
   clearCitationHighlight()
 
   pageGeometry.clear()
@@ -520,96 +515,6 @@ function updateCurrentPage() {
   }
   const box = position.update(visible)
   currentPage.value = box?.page ?? position.pinnedBox()?.page ?? page
-  updateColumn()
-}
-
-// #61：当前栏 —— 降级为「x 坐标几何近似」：用文字层文字块相对页面中线的位置
-// 判断左/右栏；单栏页（没有栏间空白）直接不显示，与接入 #61 之前一致。
-function updateColumn() {
-  if (position.current.value) {
-    currentColumn.value = position.columnLabel()
-    return
-  }
-  const container = scrollContainer.value
-  const pageEl = pageEls.get(currentPage.value)
-  const textLayerEl = textLayerEls.get(currentPage.value)
-
-  if (!container || !pageEl || !textLayerEl) {
-    currentColumn.value = ''
-    return
-  }
-
-  const spans = Array.from(textLayerEl.querySelectorAll('span'))
-  if (spans.length === 0) {
-    currentColumn.value = ''
-    return
-  }
-
-  const pageRect = pageEl.getBoundingClientRect()
-  const stageRect = container.getBoundingClientRect()
-  if (pageRect.width < 10 || stageRect.height < 10) {
-    currentColumn.value = ''
-    return
-  }
-
-  const midX = pageRect.left + pageRect.width / 2
-  const rects = []
-
-  for (const span of spans) {
-    if (!(span.textContent || '').trim()) continue
-    const rect = span.getBoundingClientRect()
-    if (rect.width < 1 || rect.height < 1) continue
-    rects.push(rect)
-  }
-
-  if (rects.length === 0) {
-    currentColumn.value = ''
-    return
-  }
-
-  const leftRects = rects.filter((rect) => rect.right <= midX - 2)
-  const rightRects = rects.filter((rect) => rect.left >= midX + 2)
-
-  // A real double-column page needs text on both sides of the page center.
-  if (leftRects.length < 2 || rightRects.length < 2) {
-    currentColumn.value = ''
-    return
-  }
-
-  const visibleLeft = leftRects.filter(
-    (rect) => rect.bottom > stageRect.top && rect.top < stageRect.bottom
-  )
-  const visibleRight = rightRects.filter(
-    (rect) => rect.bottom > stageRect.top && rect.top < stageRect.bottom
-  )
-
-  if (visibleLeft.length === 0 && visibleRight.length === 0) {
-    currentColumn.value = ''
-    return
-  }
-
-  const anchorY = stageRect.top + Math.min(stageRect.height * 0.3, 240)
-  const tolerance = Math.max(8, Math.min(24, stageRect.height * 0.06))
-  const nearAnchor = (rect) =>
-    rect.top <= anchorY + tolerance && rect.bottom >= anchorY - tolerance
-
-  // Approximate reading order: left column first, then right column.
-  if (visibleLeft.some(nearAnchor)) {
-    currentColumn.value = '左栏'
-    return
-  }
-  if (visibleRight.some(nearAnchor)) {
-    currentColumn.value = '右栏'
-    return
-  }
-
-  // Fallback when the anchor sits in a line gap: use the last visible span.
-  const visible = [...visibleLeft, ...visibleRight].sort(
-    (a, b) => (a.bottom - b.bottom) || (a.left - b.left)
-  )
-  const last = visible[visible.length - 1]
-  currentColumn.value =
-    last && last.left + last.width / 2 < midX ? '左栏' : '右栏'
 }
 
 function handleScroll() {
@@ -641,7 +546,6 @@ async function renderVisiblePages() {
       await renderPage(pageNumber, epoch)
     }
     await ensureTextLayer(pageNumber, epoch)
-    if (pageNumber === currentPage.value) updateColumn()
   }
 }
 
@@ -865,7 +769,6 @@ function restoreAnchor(container, anchor, left) {
   currentPage.value = anchor.page
   if (anchor.bboxY0 != null) {
     position.scrollToBox(anchor, left)
-    updateColumn()
     scheduleVisibleRender()
     return
   }
@@ -1440,7 +1343,6 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="chrome-actions">
-            <span v-if="currentColumn && !immersive" class="column-badge">{{ currentColumn }}</span>
             <button v-if="returnAnchor" type="button" class="reading-return" @click="returnToReading">返回原段</button>
             <button class="tool fit-width" type="button" title="适应当前页宽度" aria-label="适应宽度"
               :disabled="pdfLoading || zooming || !pageCount" @click="fitWidth()">
@@ -1917,15 +1819,6 @@ onBeforeUnmount(() => {
 }
 
 .page-total { margin: 0 3px; white-space: nowrap; color: var(--ink-3); }
-
-.column-badge {
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent-2);
-  font-size: 11px;
-  white-space: nowrap;
-}
 
 .zoom-field { position: relative; }
 .zoom-txt {
@@ -2886,7 +2779,7 @@ onBeforeUnmount(() => {
 /* 窄屏和沉浸模式用覆盖侧栏，不挤压文档。 */
 @media (max-width: 1180px) {
   .qa-panel { width: 300px; }
-  .fit-width span, .column-badge { display: none; }
+  .fit-width span { display: none; }
 }
 
 @media (max-width: 860px) {

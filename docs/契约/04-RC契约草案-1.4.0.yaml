@@ -377,10 +377,7 @@ x-conventions:
     weekly_empty: 零记录也生成，empty=true
 
   deferred:
-    # 从 Beta 顺延到 RC 的两项——**不涉接口，不进本契约**
-    - item: 双栏页「当前栏」判定（Beta #61）
-      reason: 纯前端渲染行为，无接口变更
-      owner: P2
+    # 从 Beta 顺延到 RC 的一项——**不涉接口，不进本契约**
     - item: 缩放 50%/200% 定位重算（Beta #63）
       reason: 纯前端定位算法，无接口变更
       owner: P2
