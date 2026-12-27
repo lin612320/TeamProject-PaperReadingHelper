@@ -10,6 +10,7 @@ import { useToast } from '../composables/useToast'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import PomodoroTimer from '../components/PomodoroTimer.vue'
+import ReaderPages from '../components/ReaderPages.vue'
 import QaPaperPicker from '../components/QaPaperPicker.vue'
 
 const toast = useToast()
@@ -137,7 +138,13 @@ function clearTextLayers() {
   })
   textLayerTasks.clear()
   textLayerEls.forEach((el) => {
-    if (el) el.textContent = ''
+    if (!el) return
+    el.textContent = ''
+    // 旧文字层的绝对定位尺寸会撑大滚动区域，导致缩小后页面偏离中心。
+    el.style.removeProperty('width')
+    el.style.removeProperty('height')
+    el.style.removeProperty('--total-scale-factor')
+    el.removeAttribute('data-main-rotation')
   })
   pageTextLayerScale.clear()
 }
@@ -229,6 +236,51 @@ const readerFrame = ref(null)
 const stageInner = ref(null)
 const fullscreen = ref(false)
 const expandInWindow = ref(false)
+const immersive = computed(() => fullscreen.value || expandInWindow.value)
+const railMode = ref(window.innerWidth <= 1024 ? 'hidden' : 'numbers')
+const lastRail = ref('numbers')
+const qaOpen = ref(window.innerWidth > 860 || route.query.focus === 'qa')
+const timerSlot = ref(null)
+const toolbarIdle = ref(false)
+let hideTimer
+let normalLayout
+let resizeTimer
+const READING_WIDTH = 940
+
+function resizeImmersive() {
+  clearTimeout(resizeTimer)
+  if (!immersive.value) return
+  resizeTimer = setTimeout(() => {
+    if (immersive.value) fitWidth(READING_WIDTH, true)
+  }, 180)
+}
+
+function wakeToolbar() {
+  if (!immersive.value) return
+  toolbarIdle.value = false
+  clearTimeout(hideTimer)
+  hideTimer = setTimeout(() => { toolbarIdle.value = true }, 3000)
+}
+
+function toggleRail() {
+  if (railMode.value === 'hidden') {
+    railMode.value = lastRail.value
+    if (window.innerWidth <= 860) qaOpen.value = false
+  } else {
+    lastRail.value = railMode.value
+    railMode.value = 'hidden'
+  }
+}
+
+function jumpFromRail(page) {
+  if (immersive.value || window.innerWidth <= 860) toggleRail()
+  goToPage(page)
+}
+
+function toggleQa() {
+  qaOpen.value = !qaOpen.value
+  if (qaOpen.value && window.innerWidth <= 860 && railMode.value !== 'hidden') toggleRail()
+}
 
 function syncFullscreen() {
   fullscreen.value = document.fullscreenElement === readerFrame.value
@@ -748,6 +800,7 @@ function flashPage(page) {
 /** 点击引用：先画框（保证一定有反馈），再滚动到块位置；目标页没画就异步补画 */
 function jumpToCitation(cite) {
   if (!cite || !isValidPage(cite.page)) return
+  if (immersive.value || window.innerWidth <= 860) qaOpen.value = false
 
   if (!returnAnchor.value) returnAnchor.value = captureAnchor(scrollContainer.value)
   const boxes = (cite.spans ?? [])
@@ -792,9 +845,9 @@ function jumpToCitation(cite) {
 }
 
 // 优先保留当前段落和栏位；旧文献没有坐标时使用页内偏移。
-function captureAnchor(container) {
+function captureAnchor(container, useBlock = true) {
   if (!container) return null
-  if (position.current.value) return position.current.value
+  if (useBlock && position.current.value) return position.current.value
   const el = pageEls.get(currentPage.value)
   if (!el) return null
 
@@ -838,18 +891,55 @@ function changeZoom(delta) {
 }
 
 // 按当前页旋转后的宽度计算。混排文档中更宽的其他页面仍可横向滚动。
-function fitWidth() {
+function fitWidth(maxWidth = Infinity, preserveOffset = false) {
   const canvas = canvasEls.get(currentPage.value)
-  const width = stageInner.value?.clientWidth
+  const width = Math.min(stageInner.value?.clientWidth ?? 0, maxWidth)
   const renderedScale = bitmapScale.get(currentPage.value)
   if (!canvas?.width || !width || !renderedScale || zooming.value || pdfLoading.value) return
   clearTimeout(zoomDebounceTimer)
   const target = Math.floor((width - 2 * canvas.clientLeft) * renderedScale * 100 / canvas.width) / 100
   pendingZoomDelta = target - scale.value
-  flushZoom(true)
+  return flushZoom(true, preserveOffset)
 }
 
-async function flushZoom(centerPage = false) {
+// 退出时只还原布局与倍率，阅读位置沿用沉浸期间最后读到的段落。
+watch(immersive, async active => {
+  clearTimeout(resizeTimer)
+  clearTimeout(hideTimer)
+  toolbarIdle.value = false
+  clearTimeout(zoomDebounceTimer)
+  pendingZoomDelta = 0
+  if (active) {
+    normalLayout = { rail: railMode.value, lastRail: lastRail.value, qa: qaOpen.value, scale: scale.value }
+    lastRail.value = railMode.value === 'hidden' ? lastRail.value : railMode.value
+    railMode.value = 'hidden'
+    qaOpen.value = false
+    wakeToolbar()
+  } else {
+    railMode.value = normalLayout.rail
+    lastRail.value = normalLayout.lastRail
+    qaOpen.value = normalLayout.qa
+  }
+  await nextTick()
+  if (disposed || active !== immersive.value) return
+  if (active) {
+    await fitWidth(READING_WIDTH, true)
+  } else {
+    pendingZoomDelta = normalLayout.scale - scale.value
+    await flushZoom(true, true)
+  }
+})
+
+// 普通模式下侧栏改变可用宽度，保持原先视野的水平中心。
+watch([railMode, qaOpen], async () => {
+  const el = scrollContainer.value
+  if (!el || immersive.value || pdfLoading.value) return
+  const offset = el.scrollLeft - (el.scrollWidth - el.clientWidth) / 2
+  await nextTick()
+  if (!zooming.value) el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2 + offset
+})
+
+async function flushZoom(centerPage = false, preserveOffset = false) {
   const delta = pendingZoomDelta
   pendingZoomDelta = 0
   if (pdfLoading.value || !pdfDoc.value) return
@@ -864,7 +954,8 @@ async function flushZoom(centerPage = false) {
     if (centerPage) container.scrollLeft = (container.scrollWidth - container.clientWidth) / 2
     return
   }
-  const anchor = position.pinnedBox() ?? captureAnchor(container)
+  // 切换模式时保留视口顶部，避免跳到屏幕下方最后一个可见段落。
+  const anchor = preserveOffset ? captureAnchor(container, false) : position.pinnedBox() ?? captureAnchor(container)
 
   const epoch = ++renderEpoch
   cancelRenderTasks()
@@ -1234,6 +1325,7 @@ function handleVisibilityChange() {
 }
 
 onMounted(async () => {
+  window.addEventListener('resize', resizeImmersive)
   document.addEventListener('fullscreenchange', syncFullscreen)
   document.addEventListener('keydown', exitWindowMode)
   await loadPaper()
@@ -1252,6 +1344,9 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', resizeImmersive)
+  clearTimeout(resizeTimer)
+  clearTimeout(hideTimer)
   document.removeEventListener('fullscreenchange', syncFullscreen)
   document.removeEventListener('keydown', exitWindowMode)
   disposed = true
@@ -1297,17 +1392,19 @@ onBeforeUnmount(() => {
 <template>
   <div class="reader-page" :class="{ 'window-mode': expandInWindow }">
     <div class="container reader-container">
-      <div ref="readerFrame" class="reader-frame">
+      <div ref="readerFrame" class="reader-frame" :class="{ immersive }"
+        @pointermove="wakeToolbar" @pointerdown="wakeToolbar" @keydown="wakeToolbar">
         <!-- 顶部工具条 -->
-        <div class="reader-chrome" role="group" aria-label="PDF 阅读工具">
+        <div class="reader-chrome" :class="{ idle: toolbarIdle }" role="group" aria-label="PDF 阅读工具">
           <div class="doc-info">
-            <RouterLink class="tool" to="/library" title="返回文献库" aria-label="返回文献库">
+            <button class="tool" type="button" title="页面导航" aria-label="页面导航"
+              :aria-expanded="railMode !== 'hidden'" :disabled="!pageCount" @click="toggleRail">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M6 8v1m0 3v1"/></svg>
+            </button>
+            <RouterLink v-if="!immersive" class="tool back-library" to="/library" title="返回文献库" aria-label="返回文献库">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
             </RouterLink>
-            <svg class="doc-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8m-8 4h5"/>
-            </svg>
-            <span class="chrome-title" :title="paper?.title">{{ paper?.title || '未命名文献' }}</span>
+            <span v-if="!immersive" class="chrome-title" :title="paper?.title">{{ paper?.title || '未命名文献' }}</span>
           </div>
 
           <div v-if="pageCount" class="chrome-tools">
@@ -1331,7 +1428,7 @@ onBeforeUnmount(() => {
             </button>
             <label class="zoom-field">
               <select class="zoom-txt" aria-label="缩放比例" :value="scale"
-                :disabled="pdfLoading || zooming" @change="changeZoom(Number($event.target.value) - scale)">
+                :disabled="pdfLoading || zooming" @change="changeZoom(Number($event.target.value) - scale); $event.target.blur()">
                 <option v-for="level in zoomLevels" :key="level" :value="level">{{ Math.round(level * 100) }}%</option>
               </select>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
@@ -1343,42 +1440,36 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="chrome-actions">
-            <span v-if="currentColumn" class="column-badge">{{ currentColumn }}</span>
+            <span v-if="currentColumn && !immersive" class="column-badge">{{ currentColumn }}</span>
             <button v-if="returnAnchor" type="button" class="reading-return" @click="returnToReading">返回原段</button>
             <button class="tool fit-width" type="button" title="适应当前页宽度" aria-label="适应宽度"
-              :disabled="pdfLoading || zooming || !pageCount" @click="fitWidth">
+              :disabled="pdfLoading || zooming || !pageCount" @click="fitWidth()">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4v16M22 4v16M5 12h14m-10-4-4 4 4 4m6-8 4 4-4 4"/></svg>
               <span>适应宽度</span>
             </button>
             <span class="chrome-divider"></span>
-            <button class="tool" type="button" :title="fullscreen || expandInWindow ? '退出全屏 (Esc)' : '全屏阅读'"
-              :aria-label="fullscreen || expandInWindow ? '退出全屏' : '全屏阅读'" @click="toggleFullscreen">
+            <div ref="timerSlot" v-show="immersive"></div>
+            <button class="tool ai-toggle" type="button" :aria-expanded="qaOpen"
+              :title="qaOpen ? '收起 AI 问答' : '展开 AI 问答'" aria-label="AI 问答" @click="toggleQa">AI</button>
+            <button class="tool" type="button" :title="immersive ? '退出沉浸阅读 (Esc)' : '沉浸式阅读'"
+              :disabled="!immersive && (pdfLoading || zooming || !pageCount)"
+              :aria-label="immersive ? '退出全屏' : '沉浸式阅读'" @click="toggleFullscreen">
               <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path v-if="fullscreen || expandInWindow" d="M9 3v6H3m18 0h-6V3M3 15h6v6m6 0v-6h6"/>
+                <path v-if="immersive" d="M9 3v6H3m18 0h-6V3M3 15h6v6m6 0v-6h6"/>
                 <path v-else d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/>
               </svg>
             </button>
           </div>
-          <div v-if="progress != null" class="reading-progress" role="progressbar" aria-label="阅读进度"
-            :aria-valuenow="progress" :title="`阅读进度 ${progress}%`">
-            <span :style="{ width: progress + '%' }"></span>
-          </div>
         </div>
-
+        <div v-if="progress != null" class="reading-progress" role="progressbar" aria-label="阅读进度"
+          :aria-valuenow="progress" :title="`阅读进度 ${progress}%`">
+          <span :style="{ width: progress + '%' }"></span>
+        </div>
         <div class="reader-body">
-          <!-- 左：页号导轨 -->
-          <nav v-if="pageCount" class="page-rail" aria-label="页码导航">
-            <button
-              v-for="n in pageCount"
-              :key="n"
-              type="button"
-              class="rail-page"
-              :class="{ 'is-current': n === currentPage }"
-              @click="goToPage(n)"
-            >
-              {{ n }}
-            </button>
-          </nav>
+          <ReaderPages v-if="pageCount && railMode !== 'hidden'" :count="pageCount" :current="currentPage"
+            :rendered="renderedPages" :canvases="canvasEls" :thumbnails="railMode === 'thumbnails'"
+            @toggle="railMode = railMode === 'numbers' ? 'thumbnails' : 'numbers'"
+            @close="toggleRail" @jump="jumpFromRail" />
 
           <!-- 中：PDF 画面 -->
           <div ref="scrollContainer" class="page-stage" @scroll="handleScroll">
@@ -1499,13 +1590,14 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- 右：问答 -->
-          <aside class="qa-panel" aria-label="AI 问答侧栏">
+          <aside v-show="qaOpen" class="qa-panel" aria-label="AI 问答侧栏">
             <div class="qa-top">
               <span class="qa-badge" aria-hidden="true">AI</span>
               <div class="qa-meta">
                 <strong>问答</strong>
                 <span>{{ paper?.title || '基于当前论文回答' }}</span>
               </div>
+              <button type="button" class="close-qa" aria-label="收起 AI 问答" title="收起 AI 问答" @click="toggleQa">×</button>
             </div>
 
             <div class="qa-legend" aria-label="引用框图例">
@@ -1664,7 +1756,9 @@ onBeforeUnmount(() => {
           </aside>
         </div>
 
-        <PomodoroTimer />
+        <Teleport :to="timerSlot" :disabled="!immersive">
+          <PomodoroTimer :compact="immersive" />
+        </Teleport>
       </div>
     </div>
   </div>
@@ -1763,7 +1857,6 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
 }
 
-.doc-icon { color: var(--accent); margin-left: 5px; }
 
 .chrome-title {
   overflow: hidden;
@@ -1861,8 +1954,10 @@ onBeforeUnmount(() => {
 }
 
 .reading-progress {
-  position: absolute;
-  inset: auto 0 -1px;
+  position: relative;
+  z-index: 6;
+  flex: none;
+  margin-top: -6px;
   height: 6px;
   display: flex;
   align-items: end;
@@ -1886,62 +1981,25 @@ onBeforeUnmount(() => {
   .chrome-tools { grid-column: 1 / -1; grid-row: 2; justify-content: center; gap: 1px; }
   .chrome-tools .tool { min-width: 28px; }
   .chrome-tools .chrome-divider { margin-inline: 2px; }
-  .doc-icon { display: none; }
 }
 
-/* ---------------- 主体三栏 ---------------- */
+/* 两侧栏按需显示，正文占据剩余空间。 */
 .reader-body {
-  display: grid;
+  position: relative;
+  display: flex;
   flex: 1;
-  grid-template-columns: 44px minmax(0, 1fr) 340px;
-  grid-template-rows: minmax(0, 1fr);
-  height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 
-/* 页号导轨 */
-.page-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  height: 100%;
-  min-height: 0;
-  padding: 12px 0;
-  overflow-y: auto;
-  border-right: 1px solid var(--line);
-  background: var(--paper-deep);
-  scrollbar-width: none;
-}
-
-.page-rail::-webkit-scrollbar {
-  display: none;
-}
-
-.rail-page {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 17px;
-  flex: none;
-  border-radius: 2px;
-  color: var(--ink-3);
-  font-family: var(--mono);
-  font-size: 8px;
-  line-height: 1;
-  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
-}
-
-.rail-page:hover {
-  background: rgb(27 24 20 / 6%);
-  color: var(--ink-2);
-}
-
-.rail-page.is-current {
-  background: var(--accent);
-  color: #fff;
-}
+.page-stage { flex: 1; min-width: 0; isolation: isolate; }
+.reader-frame:not(.immersive) .page-rail { --timer-space: 62px; }
+.qa-panel { flex: none; width: 340px; }
+.close-qa { flex: none; margin-left: auto; font-size: 20px; width: 28px; color: var(--ink-3); }
+.close-qa:hover { color: var(--accent); }
+.back-library { order: -1; }
+.ai-toggle { font-weight: 650; font-size: 12px; }
+.tool[aria-expanded="true"] { color: var(--accent-2); background: var(--accent-soft); }
 
 /* 画面 */
 .page-stage {
@@ -2825,45 +2883,79 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ---------------- 响应式 ---------------- */
+/* 窄屏和沉浸模式用覆盖侧栏，不挤压文档。 */
 @media (max-width: 1180px) {
-  .reader-body {
-    grid-template-columns: 40px minmax(0, 1fr) 310px;
-  }
-
-}
-
-@media (max-width: 1024px) {
-  .page-rail {
-    display: none;
-  }
-
-  .reader-body {
-    grid-template-columns: minmax(0, 1fr) 300px;
-  }
+  .qa-panel { width: 300px; }
+  .fit-width span, .column-badge { display: none; }
 }
 
 @media (max-width: 860px) {
-  .reader-page {
-    padding: 10px 0 14px;
-  }
+  .reader-page { padding: 10px 0 14px; }
+  .reader-container { width: calc(100% - 20px); }
+  .page-stage { padding: 14px; }
+  .reader-body .page-rail, .reader-body .qa-panel { position: absolute; top: 0; box-shadow: var(--shadow-2); }
+  .qa-panel { z-index: 32; right: 0; max-width: 100%; }
+}
 
-  .reader-container {
-    width: calc(100% - 20px);
-  }
+.immersive .reader-body .page-rail,
+.immersive .qa-panel {
+  position: absolute;
+  top: 0;
+  height: calc(100% - 90px);
+  box-shadow: 0 8px 28px #0004;
+  overflow: visible;
+}
+.immersive .page-rail { border-radius: 0 0 10px 0; }
+.immersive .qa-panel { z-index: 5; right: 0; border-radius: 0 0 0 12px; overflow: hidden; }
+.immersive .page-stage { background: #292b2f; padding-bottom: 110px; }
+.immersive .pdf-canvas { border-color: transparent; box-shadow: 0 6px 24px #0004; }
+.immersive .reader-chrome {
+  position: absolute;
+  z-index: 40;
+  left: 50%;
+  bottom: 23px;
+  transform: translateX(-50%);
+  display: flex;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 26px;
+  border: 1px solid #ffffff30;
+  background: #22252af5;
+  color: #faf8f3;
+  box-shadow: 0 6px 24px #0004;
+  transition: opacity .2s, transform .2s;
+}
+.immersive .reader-chrome.idle:not(:hover, :has(:focus-visible, input:focus, select:focus, .pomodoro-panel, .pomodoro-bubble)) {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 10px);
+}
+.immersive .chrome-actions { gap: 4px; }
+.immersive .fit-width span { display: none; }
+.immersive .tool:hover:not(:disabled), .immersive .tool[aria-expanded="true"],
+.immersive .reading-return:hover { background: #ffffff26; color: white; }
+.immersive .page-total { color: #dedede; }
+.immersive .reading-return { color: #ffc7b7; }
+.immersive .chrome-divider { background: #ffffff35; }
+.immersive .page-pill, .immersive .zoom-txt {
+  color: white;
+  background: #ffffff12;
+  border-color: #ffffff30;
+  color-scheme: dark;
+}
+.immersive .zoom-txt option { background: #282a2e; }
+.immersive .reading-progress { position: absolute; inset: auto 0 0; }
+.immersive .reading-progress span { background: #ec8d76; }
 
-  .reader-body {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(240px, 1fr) 300px;
-  }
-
-  .qa-panel {
-    border-top: 1px solid var(--line);
-    border-left: 0;
-  }
-
-  .page-stage {
-    padding: 14px;
-  }
+@media (max-width: 740px) {
+  .immersive .reader-chrome { flex-wrap: wrap; width: min(390px, calc(100% - 10px)); gap: 4px; padding: 6px; border-radius: 18px; }
+  .immersive .chrome-tools { order: -1; width: 100%; }
+  .immersive .reader-body .page-rail, .immersive .qa-panel { height: calc(100% - 115px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .immersive .reader-chrome { transition: none; }
 }
 </style>
