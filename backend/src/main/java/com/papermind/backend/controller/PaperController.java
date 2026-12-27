@@ -253,6 +253,113 @@ public class PaperController {
         return ApiResponse.ok(data);
     }
 
+    /**
+     * chunk 元数据（契约 1.4.0 #155，operationId: listPaperChunks）。
+     *
+     * 只返元数据，不返 content；page 不传=全部页，size 默认 200、上限 500；
+     * 按 (page, chunkIndex) 升序取前 size 条，total 是过滤条件下的总数。
+     * 他人论文与不存在同口径：2001 + 404，响应里不含任何 chunk 字段。
+     */
+    @GetMapping("/{paperId}/chunks")
+    public ApiResponse<Map<String, Object>> chunks(
+        @PathVariable Long paperId,
+        @RequestParam(required = false) Integer page,
+        @RequestParam(defaultValue = "200") int size) {
+
+        if (page != null && page < 1) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "页码从 1 开始");
+        }
+        if (size < 1 || size > 500) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "size 取值范围 1-500");
+        }
+
+        long userId = UserContext.currentUserId();
+        Integer owned = jdbcTemplate.queryForObject(
+            "SELECT count(*) FROM papers WHERE id = ? AND user_id = ?",
+            Integer.class, paperId, userId);
+        if (owned == null || owned == 0) {
+            throw new BizException(ErrorCode.PAPER_NOT_FOUND);
+        }
+
+        String where = (page == null) ? " WHERE paper_id = ? " : " WHERE paper_id = ? AND page = ? ";
+        Object[] filterArgs = (page == null)
+            ? new Object[]{paperId}
+            : new Object[]{paperId, page};
+
+        Integer total = jdbcTemplate.queryForObject(
+            "SELECT count(*) FROM chunks" + where, Integer.class, filterArgs);
+
+        Object[] pageArgs = (page == null)
+            ? new Object[]{paperId, size}
+            : new Object[]{paperId, page, size};
+
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+            "SELECT id, chunk_index, page, reading_order, "
+                + "bbox_x0, bbox_y0, bbox_x1, bbox_y1, bbox_mode "
+                + "FROM chunks" + where + " ORDER BY page, chunk_index LIMIT ?",
+            pageArgs);
+
+        List<Long> chunkIds = new ArrayList<>();
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            chunkIds.add(((Number) row.get("id")).longValue());
+            Map<String, Object> item = new HashMap<>();
+            item.put("chunkIndex", ((Number) row.get("chunk_index")).intValue());
+            item.put("page", ((Number) row.get("page")).intValue());
+            item.put("readingOrder", row.get("reading_order"));
+            item.put("bboxX0", row.get("bbox_x0"));
+            item.put("bboxY0", row.get("bbox_y0"));
+            item.put("bboxX1", row.get("bbox_x1"));
+            item.put("bboxY1", row.get("bbox_y1"));
+            item.put("bboxMode", row.get("bbox_mode"));
+            // 契约要求 blocks 字段必须存在，R8 未填充时给空数组
+            item.put("blocks", new ArrayList<Map<String, Object>>());
+            items.add(item);
+        }
+
+        if (!chunkIds.isEmpty()) {
+            StringBuilder placeholders = new StringBuilder();
+            for (int i = 0; i < chunkIds.size(); i++) {
+                if (i > 0) {
+                    placeholders.append(',');
+                }
+                placeholders.append('?');
+            }
+            List<Map<String, Object>> blockRows = jdbcTemplate.queryForList(
+                "SELECT chunk_id, block_index, page, reading_order, "
+                    + "bbox_x0, bbox_y0, bbox_x1, bbox_y1, bbox_mode "
+                    + "FROM chunk_block WHERE chunk_id IN (" + placeholders + ") "
+                    + "ORDER BY chunk_id, block_index",
+                chunkIds.toArray());
+
+            Map<Long, List<Map<String, Object>>> blocksByChunk = new HashMap<>();
+            for (Map<String, Object> row : blockRows) {
+                Map<String, Object> block = new HashMap<>();
+                block.put("blockIndex", ((Number) row.get("block_index")).intValue());
+                block.put("page", ((Number) row.get("page")).intValue());
+                block.put("readingOrder", row.get("reading_order"));
+                block.put("bboxX0", row.get("bbox_x0"));
+                block.put("bboxY0", row.get("bbox_y0"));
+                block.put("bboxX1", row.get("bbox_x1"));
+                block.put("bboxY1", row.get("bbox_y1"));
+                block.put("bboxMode", row.get("bbox_mode"));
+                Long chunkId = ((Number) row.get("chunk_id")).longValue();
+                blocksByChunk.computeIfAbsent(chunkId, key -> new ArrayList<>()).add(block);
+            }
+            for (int i = 0; i < items.size(); i++) {
+                List<Map<String, Object>> blocks = blocksByChunk.get(chunkIds.get(i));
+                if (blocks != null) {
+                    items.get(i).put("blocks", blocks);
+                }
+            }
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("total", total == null ? 0 : total);
+        result.put("items", items);
+        return ApiResponse.ok(result);
+    }
+
     @DeleteMapping("/{paperId}")
     public ApiResponse<Void> delete(@PathVariable Long paperId) {
 

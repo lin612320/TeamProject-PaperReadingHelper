@@ -1,6 +1,11 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { getPapers, getPaper, getParseFailureInfo } from '../api/papers'
+import { useToast } from '../composables/useToast'
+import { useKnowledgeBases } from '../composables/useKnowledgeBases'
+import KnowledgeBaseBar from '../components/KnowledgeBaseBar.vue'
+
+const toast = useToast()
 
 const papers = ref([])
 const total = ref(0)
@@ -12,8 +17,12 @@ const refreshing = ref(false)
 const searchQuery = ref('')
 const statusFilter = ref('all')
 
+// #157 知识库：selectedKb='' 表示全部文献；其余为某库 id（统一用字符串比较）
+const { kbList, selectedKb, kbBusy, loadKbs, createKb, renameKb, deleteKb } =
+  useKnowledgeBases()
+
 let pollTimer = null
-let requestInProgress = false
+let requestSeq = 0
 
 // 格式化上传时间
 function formatDate(value) {
@@ -128,26 +137,29 @@ async function hydrateFailedPapers() {
 
 // 加载文献列表
 async function loadPapers(showLoading = true) {
-  if (requestInProgress) return
-
-  requestInProgress = true
+  const seq = ++requestSeq
 
   if (showLoading) loading.value = true
 
   errorMessage.value = ''
 
   try {
-    const result = await getPapers(1, 20)
+    const result = await getPapers(1, 20, selectedKb.value || null)
+    // 快速切换知识库时只采纳最后一次请求，避免旧库结果覆盖新库
+    if (seq !== requestSeq) return
+
     papers.value = result.items
     total.value = result.total
     await hydrateFailedPapers()
   } catch (error) {
+    if (seq !== requestSeq) return
     errorMessage.value =
       error.message || '文献列表加载失败，请稍后重试'
   } finally {
-    loading.value = false
-    refreshing.value = false
-    requestInProgress = false
+    if (seq === requestSeq) {
+      loading.value = false
+      refreshing.value = false
+    }
   }
 }
 
@@ -216,6 +228,65 @@ function stopPolling() {
   }
 }
 
+// —— #157 知识库 ——
+async function reloadKbs() {
+  try {
+    await loadKbs()
+  } catch (error) {
+    // 库列表加载失败不阻断文献展示，仅提示
+    toast.error(error.message || '知识库列表加载失败')
+  }
+}
+
+function handleSelectKb(id) {
+  if (selectedKb.value === id) return
+  selectedKb.value = id
+  loadPapers()
+}
+
+async function handleCreateKb(name, closeForm) {
+  try {
+    const created = await createKb(name)
+    if (!created) return
+    closeForm?.()
+    await loadPapers()
+    toast.info(`已创建知识库「${name}」`)
+  } catch (error) {
+    toast.error(error.message || '创建知识库失败')
+  }
+}
+
+async function handleRenameKb(kb) {
+  if (kbBusy.value || kb.isDefault) return
+  const next = window.prompt('知识库新名称', kb.name)
+  if (next === null) return
+  const name = next.trim()
+  if (!name || name === kb.name) return
+  try {
+    const ok = await renameKb(kb, name)
+    if (ok) toast.info('已改名')
+  } catch (error) {
+    toast.error(error.message || '改名失败')
+  }
+}
+
+async function handleDeleteKb(kb) {
+  if (kbBusy.value || kb.isDefault) return
+  const count = kb.paperCount ?? 0
+  const ok = window.confirm(
+    `删除「${kb.name}」后，库内 ${count} 篇文献将移至「未分类」。确定删除？`
+  )
+  if (!ok) return
+  try {
+    const deleted = await deleteKb(kb)
+    if (!deleted) return
+    await loadPapers()
+    toast.info(`已删除知识库「${kb.name}」`)
+  } catch (error) {
+    toast.error(error.message || '删除失败')
+  }
+}
+
 // 手动刷新
 async function handleRefresh() {
   if (refreshing.value) return
@@ -233,6 +304,7 @@ function openPaper(paper) {
 }
 
 onMounted(async () => {
+  await reloadKbs()
   await loadPapers()
   startPolling()
 })
@@ -318,6 +390,16 @@ onUnmounted(() => {
           </button>
         </div>
       </div>
+
+      <KnowledgeBaseBar
+        :kb-list="kbList"
+        :selected-kb="selectedKb"
+        :busy="kbBusy"
+        @select="handleSelectKb"
+        @create="handleCreateKb"
+        @rename="handleRenameKb"
+        @remove="handleDeleteKb"
+      />
 
       <!-- 加载中 -->
       <section v-if="loading" class="state-card">

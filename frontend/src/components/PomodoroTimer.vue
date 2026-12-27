@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { usePomodoro } from '../composables/usePomodoro'
 import { pickPomodoroQuote } from '../constants/pomodoroQuotes'
 
+defineProps({ compact: Boolean })
+
 const open = ref(false)
 const bubble = ref(null)
 let bubbleTimer = null
@@ -58,7 +60,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="pomodoro" :class="{ 'is-break': isBreak, 'is-running': running }">
+  <div class="pomodoro" :class="{ 'is-break': isBreak, 'is-running': running, compact }">
     <!-- 结束提醒气泡 -->
     <transition name="pomodoro-pop">
       <div v-if="bubble" class="pomodoro-bubble" role="status" aria-live="polite">
@@ -141,6 +143,7 @@ onBeforeUnmount(() => {
     <!-- 悬浮番茄按钮：收起时在图标上显示倒计时 -->
     <button
       class="pomodoro-fab"
+      aria-label="番茄钟"
       type="button"
       :aria-expanded="open"
       :title="open ? '收起番茄钟' : '打开番茄钟'"
@@ -489,6 +492,35 @@ onBeforeUnmount(() => {
   opacity: 0;
   transform: translateY(6px);
 }
+
+.pomodoro.compact {
+  position: static;
+  color: var(--ink);
+}
+.compact .pomodoro-fab {
+  flex-direction: row;
+  gap: 5px;
+  width: auto;
+  height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 18px;
+  box-shadow: none;
+  background: #ffffff14;
+}
+.compact .pomodoro-fab:hover { background: #ffffff28; }
+.compact .pomodoro-fab-time { font-size: 12px; color: white; }
+.compact .pomodoro-icon, .compact.is-running .pomodoro-fab-time { color: #ffaf99; }
+.compact.is-break .pomodoro-icon, .compact.is-break .pomodoro-fab-time { color: #9ed7b8; }
+.compact .pomodoro-panel, .compact .pomodoro-bubble {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 12px);
+  max-height: calc(100dvh - 138px);
+  overflow: auto;
+}
+.compact .pomodoro-bubble { z-index: 1; }
+.compact .pomodoro-bubble::after { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .pomodoro-pop-enter-active,

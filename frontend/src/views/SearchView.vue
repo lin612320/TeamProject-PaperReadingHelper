@@ -1,9 +1,15 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { searchPapers, importPaper } from '../api/papers'
+import { useKnowledgeBases } from '../composables/useKnowledgeBases'
 
 const router = useRouter()
+
+// #157 导入时选择目标知识库，默认「未分类」
+const { kbList, selectedKb, loadKbs } = useKnowledgeBases({ selectDefault: true })
+
+onMounted(() => loadKbs({ silent: true }))
 
 const keyword = ref('')
 const source = ref('arxiv')
@@ -76,7 +82,7 @@ async function handleImport(paper) {
   importingId.value = paper.arxivId || paper.doi || paper.title
 
   try {
-    const data = await importPaper(paper)
+    const data = await importPaper(paper, selectedKb.value || null)
     const paperId = data?.paperId
     if (!paperId) {
       throw new Error('导入成功但未返回 paperId')
@@ -179,6 +185,15 @@ function sourceLabel(src) {
       </section>
 
       <section v-else class="result-list">
+        <!-- #157 导入到指定知识库，默认「未分类」 -->
+        <div v-if="items.length > 0" class="import-bar">
+          <span class="import-bar-label">导入到</span>
+          <select v-model="selectedKb" class="import-kb-select" aria-label="导入到知识库">
+            <option v-for="kb in kbList" :key="kb.id" :value="String(kb.id)">
+              {{ kb.name }}
+            </option>
+          </select>
+        </div>
         <p v-if="degraded" class="degraded-banner">
           外部学术库响应超时，以下为部分结果或缓存数据。
         </p>
@@ -308,6 +323,37 @@ function sourceLabel(src) {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* #157 导入选库栏 */
+.import-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.import-bar-label {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.import-kb-select {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 12px;
+  outline: none;
+}
+
+.import-kb-select:focus {
+  border-color: var(--accent);
 }
 
 .degraded-banner {

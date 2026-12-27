@@ -1,7 +1,8 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { uploadPaper, getParseFailureInfo } from '../api/papers'
+import { useKnowledgeBases } from '../composables/useKnowledgeBases'
 
 const router = useRouter()
 
@@ -15,6 +16,11 @@ const uploadProgress = ref(0)
 const isDragging = ref(false)
 
 const fileInputRef = ref(null)
+
+// #157 上传时选择存入的知识库，默认「未分类」
+const { kbList, selectedKb, loadKbs } = useKnowledgeBases({ selectDefault: true })
+
+onMounted(() => loadKbs({ silent: true }))
 
 function humanSize(bytes) {
   if (!bytes && bytes !== 0) return '—'
@@ -94,7 +100,7 @@ async function handleUpload() {
   try {
     await uploadPaper(selectedFile.value, (progress) => {
       uploadProgress.value = progress
-    })
+    }, selectedKb.value || null)
     router.push('/library')
   } catch (error) {
     const info = getParseFailureInfo(error?.message)
@@ -175,6 +181,16 @@ async function handleUpload() {
             <span>上传文献</span>
             <span class="pdf-badge">PDF</span>
           </div>
+
+          <!-- #157 选择存入的知识库，默认「未分类」 -->
+          <label class="kb-select">
+            <span>存入知识库</span>
+            <select v-model="selectedKb" aria-label="选择存入的知识库">
+              <option v-for="kb in kbList" :key="kb.id" :value="String(kb.id)">
+                {{ kb.name }}
+              </option>
+            </select>
+          </label>
 
           <!-- 未选文件：拖拽区 -->
           <div
@@ -434,6 +450,32 @@ async function handleUpload() {
   font-size: 9px;
   line-height: 1.2;
   letter-spacing: 0.12em;
+}
+
+/* #157 选库下拉 */
+.kb-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.kb-select select {
+  flex: 1;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 12px;
+  outline: none;
+}
+
+.kb-select select:focus {
+  border-color: var(--accent);
 }
 
 /* ---- 拖拽区 ---- */
