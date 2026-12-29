@@ -1,5 +1,6 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { getBookmarkStyle } from '../constants/readerMarks'
 
 const props = defineProps({
   count: Number,
@@ -7,6 +8,7 @@ const props = defineProps({
   rendered: Number,
   canvases: Map,
   thumbnails: Boolean,
+  bookmarkedPages: { type: Map, default: () => new Map() },
 })
 defineEmits(['toggle', 'close', 'jump'])
 
@@ -112,7 +114,15 @@ onBeforeUnmount(() => {
         @pointerenter="hover($event, page)" @pointerleave="hidePreview"
         @click="hidePreview(); $emit('jump', page)">
         <span v-if="thumbnails" class="sheet"><canvas :data-page="page"></canvas></span>
-        <span>{{ page }}</span>
+        <span class="rail-num">
+          {{ page }}
+          <i
+            v-if="bookmarkedPages.get(page)?.length"
+            class="rail-bm-dot"
+            :style="{ background: getBookmarkStyle(bookmarkedPages.get(page)[0].style).color }"
+            :title="bookmarkedPages.get(page).map((b) => b.title).join(' / ')"
+          ></i>
+        </span>
       </button>
     </div>
     <div v-if="preview" class="preview" :style="{ top: preview.top + 'px' }" aria-hidden="true">
@@ -141,7 +151,15 @@ header button { display: grid; place-items: center; width: 30px; height: 30px; b
 svg { width: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 .pages { position: relative; overflow: auto; overscroll-behavior: contain; scrollbar-width: none; padding-bottom: 8px; margin-bottom: var(--timer-space, 0); }
 .rail-page { display: grid; justify-items: center; width: 100%; padding: 2px 0; gap: 6px; font: 11px/20px var(--mono); }
-.rail-page span:last-child { min-width: 28px; border-radius: 5px; }
+.rail-page span:last-child { position: relative; min-width: 28px; border-radius: 5px; }
+.rail-bm-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
 header button:hover, .rail-page:hover span:last-child { background: var(--surface); }
 .rail-page[aria-current] span:last-child { background: var(--accent); color: white; }
 .thumbnails .rail-page { padding: 6px 0 10px; }

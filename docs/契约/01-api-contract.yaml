@@ -1,9 +1,27 @@
 openapi: 3.0.3
 info:
   title: PaperMind API
-  version: 1.4.6-frozen
+  version: 1.5.0-frozen
   description: |
     PaperMind 论文阅读助手接口契约（**1.3.5 于 2026-12-01 冻结：补 total 语义、papers 字段按实现校正、检索超时改 30 秒**；1.3.4 于 2026-11-27 冻结：explain 后端上限降到 12 秒、前端 15 秒**；1.3.3 于 2026-11-27 冻结：超时文案 30s→25s；1.3.2 于 2026-11-24 冻结：新增 5001 DATABASE_ERROR；1.3.1 于 2026-11-20 冻结：修正 bboxMode 语义；1.3.0 于 2026-11-17 由 P1 拍板冻结；沿用 1.0.0 的做法——先冻结、在例会向全员通报，**不等回执**。1.0.0 于 2026-10-24、1.1.0 于 2026-11-08、1.2.0 于 2026-11-10 冻结，变更须经 P1 并升版本号）。
+
+    **1.5.0 于 2026-12-29 新增（阅读器书签与批注功能）**——在 1.4.6 基础上新增 8 个接口，既有接口零改动：
+
+    1. **书签**：`GET/POST /api/papers/{paperId}/bookmarks`、
+       `PATCH/DELETE /api/papers/{paperId}/bookmarks/{bookmarkId}`；
+       字段 `page`（1 起）、`scrollRatio`（0~1 页内纵向比例）、`title`（≤60 字，空则默认「第 N 页」）、
+       `style`（`ribbon` / `star` / `flag` / `pin` / `tag`）
+    2. **批注**：`GET/POST /api/papers/{paperId}/annotations`、
+       `PATCH/DELETE /api/papers/{paperId}/annotations/{annotationId}`；
+       字段 `page`、`quote`（划选原句 ≤4000 字）、`content`（批注内容 ≤4000 字，可空仅保留高亮）、
+       `color`（`yellow` / `green` / `blue` / `pink` / `purple`）、
+       `bboxX0/Y0/X1/Y1`（归一化 0~1 包围盒，可空）与 `rects`（多行高亮矩形数组，JSONB 存储）
+    3. 多用户隔离沿用越权口径：访问他人文献、书签、批注一律 `2001` + HTTP 404；
+       不支持的颜色/样式、空原句、非法坐标一律 `1001` + HTTP 400
+    4. 数据库：`annotation` 表补 `quote` 与 `rects JSONB` 两列；新增 `bookmark` 表；
+       幂等迁移脚本 `scripts/migrate-bookmarks-annotations.sql`，服务启动时 `ReaderSchemaInitializer` 自动补表
+    5. 前端：阅读器右上角书签按钮（样式选择 + 命名 + 列表跳转），划词气泡新增「批注」入口，
+       右侧栏顶部「问答 / 批注」切换，批注列表展示原句与批注内容，点击原句跳转原文位置
 
     **1.4.6 于 2026-12-22 冻结（对账补齐：`PaperDetail.kbId` 声明 + `source` enum 复核，P1 拍板）**——接口行为与代码零改动，只补契约声明与对账结论：
 
@@ -953,6 +971,281 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiResponse"
 
+  # ============================================================
+  # 1.5.0 新增：阅读器书签与批注
+  # 权限：全部需要令牌；越权口径沿用 authz —— 2001 + HTTP 404
+  # ============================================================
+  /api/papers/{paperId}/bookmarks:
+    get:
+      tags: [paper]
+      summary: 列出当前用户在该文献下的书签
+      operationId: listBookmarks
+      x-status: implemented-1.5.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+      responses:
+        "200":
+          description: 书签列表（按 page、scrollRatio、id 升序）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseBookmarkList"
+        "404":
+          description: 2001 文献不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+    post:
+      tags: [paper]
+      summary: 添加书签（样式 + 命名 + 页内位置）
+      operationId: createBookmark
+      x-status: implemented-1.5.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [page]
+              properties:
+                page: { type: integer, minimum: 1 }
+                scrollRatio: { type: number, minimum: 0, maximum: 1, default: 0 }
+                title: { type: string, maxLength: 60, description: 留空则默认「第 N 页」 }
+                style:
+                  type: string
+                  enum: [ribbon, star, flag, pin, tag]
+                  default: ribbon
+      responses:
+        "200":
+          description: 创建成功的书签
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseBookmark"
+        "400":
+          description: 1001 页码非法、名称超长或不支持的样式
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: 2001 文献不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  /api/papers/{paperId}/bookmarks/{bookmarkId}:
+    patch:
+      tags: [paper]
+      summary: 修改书签名称或样式
+      operationId: updateBookmark
+      x-status: implemented-1.5.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+        - $ref: "#/components/parameters/BookmarkId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 60 }
+                style: { type: string, enum: [ribbon, star, flag, pin, tag] }
+      responses:
+        "200":
+          description: 更新后的书签
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseBookmark"
+        "400":
+          description: 1001 名称超长或不支持的样式
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: 2001 文献或书签不存在 / 不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+    delete:
+      tags: [paper]
+      summary: 删除书签
+      operationId: deleteBookmark
+      x-status: implemented-1.5.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+        - $ref: "#/components/parameters/BookmarkId"
+      responses:
+        "200":
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: 2001 文献或书签不存在 / 不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  /api/papers/{paperId}/annotations:
+    get:
+      tags: [paper]
+      summary: 列出当前用户在该文献下的批注
+      operationId: listAnnotations
+      x-status: implemented-1.5.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+      responses:
+        "200":
+          description: 批注列表（按 page、bboxY0、id 升序）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseAnnotationList"
+        "404":
+          description: 2001 文献不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+    post:
+      tags: [paper]
+      summary: 新建划词批注
+      description: |
+        `quote` 为划选原句，必填（去空白后 ≤4000 字）；`content` 可留空仅保留高亮；
+        `color` 为高亮颜色；`bboxX0/Y0/X1/Y1` 与 `rects` 为相对当页宽高归一化（0~1）的定位框。
+        原句为空、坐标非法或颜色不在白名单 → 1001 + HTTP 400。
+      operationId: createAnnotation
+      x-status: implemented-1.5.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [page, quote]
+              properties:
+                page: { type: integer, minimum: 1 }
+                quote: { type: string, maxLength: 4000 }
+                content: { type: string, maxLength: 4000, default: "" }
+                color:
+                  type: string
+                  enum: [yellow, green, blue, pink, purple]
+                  default: yellow
+                bboxX0: { type: number, minimum: 0, maximum: 1, nullable: true }
+                bboxY0: { type: number, minimum: 0, maximum: 1, nullable: true }
+                bboxX1: { type: number, minimum: 0, maximum: 1, nullable: true }
+                bboxY1: { type: number, minimum: 0, maximum: 1, nullable: true }
+                rects:
+                  type: array
+                  description: 跨行高亮矩形数组（服务端最多保留 120 个）
+                  items:
+                    type: object
+                    required: [x0, y0, x1, y1]
+                    properties:
+                      x0: { type: number, minimum: 0, maximum: 1 }
+                      y0: { type: number, minimum: 0, maximum: 1 }
+                      x1: { type: number, minimum: 0, maximum: 1 }
+                      y1: { type: number, minimum: 0, maximum: 1 }
+      responses:
+        "200":
+          description: 创建成功的批注
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseAnnotation"
+        "400":
+          description: 1001 原句为空、内容超长、颜色不支持或坐标非法
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: 2001 文献不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
+  /api/papers/{paperId}/annotations/{annotationId}:
+    patch:
+      tags: [paper]
+      summary: 修改批注内容或高亮颜色
+      operationId: updateAnnotation
+      x-status: implemented-1.5.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+        - $ref: "#/components/parameters/AnnotationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content: { type: string, maxLength: 4000 }
+                color: { type: string, enum: [yellow, green, blue, pink, purple] }
+      responses:
+        "200":
+          description: 更新后的批注
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponseAnnotation"
+        "400":
+          description: 1001 内容超长或不支持的颜色
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: 2001 文献或批注不存在 / 不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+    delete:
+      tags: [paper]
+      summary: 删除批注
+      operationId: deleteAnnotation
+      x-status: implemented-1.5.0
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/PaperId"
+        - $ref: "#/components/parameters/AnnotationId"
+      responses:
+        "200":
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+        "404":
+          description: 2001 文献或批注不存在 / 不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiResponse"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -981,6 +1274,24 @@ components:
         type: integer
         format: int64
         minimum: 1
+    BookmarkId:
+      name: bookmarkId
+      in: path
+      required: true
+      description: （1.5.0 新增）书签 id；越权与不存在一律 2001 + 404
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    AnnotationId:
+      name: annotationId
+      in: path
+      required: true
+      description: （1.5.0 新增）批注 id；越权与不存在一律 2001 + 404
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
 
   schemas:
     ApiResponse:
@@ -996,6 +1307,91 @@ components:
           example: ok
         data:
           nullable: true
+
+    Bookmark:
+      type: object
+      required: [id, paperId, page, scrollRatio, title, style, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        paperId: { type: integer, format: int64 }
+        page: { type: integer, minimum: 1 }
+        scrollRatio: { type: number, minimum: 0, maximum: 1 }
+        title: { type: string, maxLength: 60 }
+        style: { type: string, enum: [ribbon, star, flag, pin, tag] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ApiResponseBookmark:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              $ref: "#/components/schemas/Bookmark"
+
+    ApiResponseBookmarkList:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/Bookmark"
+
+    AnnotationRect:
+      type: object
+      required: [x0, y0, x1, y1]
+      properties:
+        x0: { type: number, minimum: 0, maximum: 1 }
+        y0: { type: number, minimum: 0, maximum: 1 }
+        x1: { type: number, minimum: 0, maximum: 1 }
+        y1: { type: number, minimum: 0, maximum: 1 }
+
+    Annotation:
+      type: object
+      required: [id, paperId, page, quote, content, color, rects, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        paperId: { type: integer, format: int64 }
+        page: { type: integer, minimum: 1 }
+        quote: { type: string, maxLength: 4000 }
+        content: { type: string, maxLength: 4000 }
+        color: { type: string, enum: [yellow, green, blue, pink, purple] }
+        bboxX0: { type: number, minimum: 0, maximum: 1, nullable: true }
+        bboxY0: { type: number, minimum: 0, maximum: 1, nullable: true }
+        bboxX1: { type: number, minimum: 0, maximum: 1, nullable: true }
+        bboxY1: { type: number, minimum: 0, maximum: 1, nullable: true }
+        rects:
+          type: array
+          items:
+            $ref: "#/components/schemas/AnnotationRect"
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    ApiResponseAnnotation:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              $ref: "#/components/schemas/Annotation"
+
+    ApiResponseAnnotationList:
+      allOf:
+        - $ref: "#/components/schemas/ApiResponse"
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/Annotation"
 
     ApiResponsePaperDetail:
       allOf:
@@ -2190,6 +2586,7 @@ x-conventions:
       - { code: 1003,  http: 400, name: FILE_TOO_LARGE,    message: "文件超过 50MB" }
       - { code: 1004,  http: 400, name: PAGE_OUT_OF_RANGE, message: "页码从 1 开始，超出文档页数" }
       - { code: 2001,  http: 404, name: PAPER_NOT_FOUND,   message: "文献不存在" }
+      # ↓ 1.5.0：书签/批注不存在或越权同样用 2001 + 404（BOOKMARK_NOT_FOUND / ANNOTATION_NOT_FOUND）
       # ↓ 1.4.0 说明（不新增错误码）：知识库越权/不存在同样用 2001 + 404，只是 message 不同。
       #   实现见 ErrorCode.KB_NOT_FOUND(2001, 404, "知识库不存在")。
       #   理由：与 authz 一致 —— 越权和不存在在响应上完全一致，不给攻击者枚举 id 的机会；
@@ -2232,4 +2629,5 @@ x-conventions:
     stats_and_weekly_api: P4 刘万礼（#154）／ 日历与周报页 P2 杨靖（#159）
     chunk_read_api: P4 刘万礼（#155）／ 消费方 P2 杨靖（#160）
     block_and_spans: P5 吴啸天（#161）
+    reader_bookmarks_and_annotations: 阅读器扩展（1.5.0，2026-12-29）
     contract_and_release: P1 林子航（#166 #167 #168 #169）

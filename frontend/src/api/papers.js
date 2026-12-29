@@ -1,6 +1,6 @@
-import { useAuth } from '../composables/useAuth'
+import { useAuth } from '../composables/useAuth.js'
 
-const API_BASE = import.meta.env.VITE_API_BASE || ''
+const API_BASE = (import.meta.env && import.meta.env.VITE_API_BASE) || ''
 
 const { auth, clearAuth } = useAuth()
 
@@ -34,7 +34,9 @@ function formatApiError(error, response, result) {
   }
 
   if (error instanceof TypeError) {
-    return new Error('网络连接失败，请检查网络或后端服务是否启动')
+    const err = new Error('网络连接失败，请检查网络或后端服务是否启动')
+    err.isNetworkError = true
+    return err
   }
 
   if (response && !response.ok) {
@@ -52,13 +54,18 @@ function formatApiError(error, response, result) {
       503: '服务器正在维护，请稍后重试',
       504: '服务器响应超时，请稍后重试',
     }
-    const msg = friendlyMap[status] || result?.message
-    if (msg) return new Error(msg)
-    return new Error(`请求失败（HTTP ${status}）`)
+    const msg = result?.message || friendlyMap[status]
+    const err = new Error(msg || `请求失败（HTTP ${status}）`)
+    err.status = status
+    err.apiCode = result?.code
+    return err
   }
 
   if (result && result.code !== 0) {
-    return new Error(result.message || '操作失败，请稍后重试')
+    const err = new Error(result.message || '操作失败，请稍后重试')
+    err.status = response?.status || 0
+    err.apiCode = result.code
+    return err
   }
 
   if (error instanceof Error) return error
@@ -442,4 +449,54 @@ export function renameKnowledgeBase(id, name) {
 
 export function deleteKnowledgeBase(id) {
   return mutate('DELETE', `/api/kb/${encodeURIComponent(id)}`)
+}
+
+// —— 书签 ——
+export async function listBookmarks(paperId) {
+  const data = await request(`/api/papers/${encodeURIComponent(paperId)}/bookmarks`)
+  return Array.isArray(data?.items) ? data.items : []
+}
+
+export function createBookmark(paperId, payload) {
+  return mutate('POST', `/api/papers/${encodeURIComponent(paperId)}/bookmarks`, payload)
+}
+
+export function updateBookmark(paperId, bookmarkId, payload) {
+  return mutate(
+    'PATCH',
+    `/api/papers/${encodeURIComponent(paperId)}/bookmarks/${encodeURIComponent(bookmarkId)}`,
+    payload
+  )
+}
+
+export function deleteBookmark(paperId, bookmarkId) {
+  return mutate(
+    'DELETE',
+    `/api/papers/${encodeURIComponent(paperId)}/bookmarks/${encodeURIComponent(bookmarkId)}`
+  )
+}
+
+// —— 批注 ——
+export async function listAnnotations(paperId) {
+  const data = await request(`/api/papers/${encodeURIComponent(paperId)}/annotations`)
+  return Array.isArray(data?.items) ? data.items : []
+}
+
+export function createAnnotation(paperId, payload) {
+  return mutate('POST', `/api/papers/${encodeURIComponent(paperId)}/annotations`, payload)
+}
+
+export function updateAnnotation(paperId, annotationId, payload) {
+  return mutate(
+    'PATCH',
+    `/api/papers/${encodeURIComponent(paperId)}/annotations/${encodeURIComponent(annotationId)}`,
+    payload
+  )
+}
+
+export function deleteAnnotation(paperId, annotationId) {
+  return mutate(
+    'DELETE',
+    `/api/papers/${encodeURIComponent(paperId)}/annotations/${encodeURIComponent(annotationId)}`
+  )
 }

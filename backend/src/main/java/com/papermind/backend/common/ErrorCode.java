@@ -10,6 +10,8 @@ public enum ErrorCode {
     PAPER_NOT_FOUND(2001, 404, "文献不存在"),
     KB_NOT_FOUND(2001, 404, "知识库不存在"),
     WEEKLY_NOT_FOUND(2001, 404, "周报不存在或不属于当前用户"),
+    BOOKMARK_NOT_FOUND(2001, 404, "书签不存在"),
+    ANNOTATION_NOT_FOUND(2001, 404, "批注不存在"),
     PAPER_NOT_READY(2002, 409, "文献尚未解析完成，暂时无法提问"),
     EMPTY_QUESTION(2003, 422, "问题不能为空"),
     AI_SERVICE_ERROR(3001, 502, "AI 服务调用失败"),
