@@ -6,12 +6,18 @@ import { useSettings } from '../composables/useSettings'
 import { useAuth } from '../composables/useAuth'
 import { useReadingHeartbeat } from '../composables/useReadingHeartbeat'
 import { useReadingPosition } from '../composables/useReadingPosition'
+import { useBookmarks } from '../composables/useBookmarks'
+import { useAnnotations } from '../composables/useAnnotations'
 import { useToast } from '../composables/useToast'
+import { getBookmarkStyle, getHighlightColor, normalizeSelectionRects } from '../constants/readerMarks'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import PomodoroTimer from '../components/PomodoroTimer.vue'
 import ReaderPages from '../components/ReaderPages.vue'
 import QaPaperPicker from '../components/QaPaperPicker.vue'
+import BookmarkPopover from '../components/BookmarkPopover.vue'
+import AnnotationComposer from '../components/AnnotationComposer.vue'
+import AnnotationPanel from '../components/AnnotationPanel.vue'
 
 const toast = useToast()
 
@@ -237,6 +243,7 @@ const immersive = computed(() => fullscreen.value || expandInWindow.value)
 const railMode = ref(window.innerWidth <= 1024 ? 'hidden' : 'numbers')
 const lastRail = ref('numbers')
 const qaOpen = ref(window.innerWidth > 860 || route.query.focus === 'qa')
+const sideTab = ref('qa')
 const timerSlot = ref(null)
 const toolbarIdle = ref(false)
 let hideTimer
@@ -284,7 +291,17 @@ function syncFullscreen() {
 }
 
 function exitWindowMode(event) {
-  if (event.key === 'Escape') expandInWindow.value = false
+  if (event.key === 'Escape') {
+    if (bookmarkOpen.value) {
+      bookmarkOpen.value = false
+      return
+    }
+    if (annotationComposerVisible.value) {
+      cancelAnnotationComposer()
+      return
+    }
+    expandInWindow.value = false
+  }
 }
 
 async function toggleFullscreen() {
@@ -309,6 +326,288 @@ const zooming = ref(false)
 const position = useReadingPosition(paperId, auth.value.user, scrollContainer, canvasEls)
 const { progress } = position
 const returnAnchor = shallowRef(null)
+
+// ===== 书签与批注状态 =====
+const bookmarkStore = useBookmarks(paperId, () => auth.value.user, () => usingSample.value)
+const annotationStore = useAnnotations(paperId, () => auth.value.user, () => usingSample.value)
+const { bookmarks, bookmarksByPage } = bookmarkStore
+const { annotations, annotationsByPage } = annotationStore
+
+const bookmarkOpen = ref(false)
+const bookmarkSaving = ref(false)
+const annotationComposerVisible = ref(false)
+const annotationComposerPos = ref({ top: '0px', left: '0px' })
+const annotationSaving = ref(false)
+const draftAnnotationColor = ref('yellow')
+const draftAnnotation = ref(null)
+const pendingSelectionMeta = ref(null)
+const activeAnnotationId = ref(null)
+const focusedAnnotation = ref(null)
+let annotationPulseTimer = 0
+let annotationPulseSeq = 0
+
+function captureCurrentPageScrollRatio(page) {
+  const container = scrollContainer.value
+  const el = pageEls.get(page)
+  if (!container || !el || !el.offsetHeight) return 0
+  const top = pageOffsetTop(el, container)
+  return Math.min(1, Math.max(0, (container.scrollTop - top) / el.offsetHeight))
+}
+
+async function handleAddBookmark({ title, style, onDone }) {
+  if (bookmarkSaving.value) return
+  bookmarkSaving.value = true
+  try {
+    const scrollRatio = captureCurrentPageScrollRatio(currentPage.value)
+    const created = await bookmarkStore.add({
+      page: currentPage.value,
+      scrollRatio,
+      title,
+      style,
+    })
+    onDone?.(true)
+    toast.info(`已添加书签「${created.title}」`)
+  } catch (error) {
+    onDone?.(false)
+    toast.error(error.message || '添加书签失败')
+  } finally {
+    bookmarkSaving.value = false
+  }
+}
+
+async function handleUpdateBookmark({ id, title, style }) {
+  try {
+    await bookmarkStore.update(id, { title, style })
+    toast.info('书签已更新')
+  } catch (error) {
+    toast.error(error.message || '更新书签失败')
+  }
+}
+
+async function handleDeleteBookmark(id) {
+  try {
+    await bookmarkStore.remove(id)
+    toast.info('已删除书签')
+  } catch (error) {
+    toast.error(error.message || '删除书签失败')
+  }
+}
+
+function ensurePageReady(target) {
+  if (!pdfLoading.value && !zooming.value) {
+    const epoch = renderEpoch
+    const ready = isPageStale(target) ? renderPage(target, epoch) : Promise.resolve()
+    ready.then(() => ensureTextLayer(target, epoch)).catch(() => {})
+  }
+}
+
+function jumpToBookmark(bm) {
+  if (!bm || !isValidPage(bm.page)) return
+  const container = scrollContainer.value
+  const target = Number(bm.page)
+  const el = pageEls.get(target)
+  if (!container || !el) return
+
+  if (!returnAnchor.value) returnAnchor.value = captureAnchor(container)
+  const ratio = Math.min(1, Math.max(0, Number(bm.scrollRatio) || 0))
+  const top = Math.max(0, pageOffsetTop(el, container) + ratio * (el.offsetHeight || 0) - 4)
+
+  currentPage.value = target
+  pageInput.value = target
+  container.scrollTo({ top, behavior: 'smooth' })
+  flashPage(target)
+  ensurePageReady(target)
+}
+
+function getAnnotationRects(ann) {
+  if (!ann) return []
+  if (Array.isArray(ann.rects) && ann.rects.length > 0) {
+    return ann.rects.filter(
+      (r) =>
+        r &&
+        Number.isFinite(Number(r.x0)) &&
+        Number.isFinite(Number(r.y0)) &&
+        Number.isFinite(Number(r.x1)) &&
+        Number.isFinite(Number(r.y1)) &&
+        Number(r.x1) > Number(r.x0) &&
+        Number(r.y1) > Number(r.y0)
+    )
+  }
+  if (
+    ann.bboxX0 != null &&
+    ann.bboxY0 != null &&
+    ann.bboxX1 != null &&
+    ann.bboxY1 != null
+  ) {
+    return [{ x0: ann.bboxX0, y0: ann.bboxY0, x1: ann.bboxX1, y1: ann.bboxY1 }]
+  }
+  return []
+}
+
+function annotationRectStyle(rect, colorId) {
+  const palette = getHighlightColor(colorId)
+  return {
+    left: `${Number(rect.x0) * 100}%`,
+    top: `${Number(rect.y0) * 100}%`,
+    width: `${(Number(rect.x1) - Number(rect.x0)) * 100}%`,
+    height: `${(Number(rect.y1) - Number(rect.y0)) * 100}%`,
+    '--hl-fill': palette.fill,
+    '--hl-border': palette.border,
+  }
+}
+
+function clearAnnotationPulse() {
+  clearTimeout(annotationPulseTimer)
+  annotationPulseTimer = 0
+  focusedAnnotation.value = null
+}
+
+function openAnnotationComposer() {
+  const meta = pendingSelectionMeta.value
+  if (!meta || !meta.quote) return
+
+  explainBubbleVisible.value = false
+  explainPanelVisible.value = false
+
+  draftAnnotation.value = {
+    page: meta.page,
+    quote: meta.quote,
+    rects: meta.rects,
+    bbox: meta.bbox,
+  }
+
+  const container = scrollContainer.value
+  if (container && meta.anchorRect) {
+    const scrollRect = container.getBoundingClientRect()
+    const rawLeft = meta.anchorRect.left - scrollRect.left + container.scrollLeft
+    const maxLeft = Math.max(12, container.scrollWidth - 368)
+    const left = Math.min(maxLeft, Math.max(12, rawLeft))
+    const estHeight = 250
+    const spaceBelow = scrollRect.bottom - meta.anchorRect.bottom
+    const belowTop = meta.anchorRect.bottom - scrollRect.top + container.scrollTop + 10
+    const aboveTop = meta.anchorRect.top - scrollRect.top + container.scrollTop - estHeight - 10
+    const top = spaceBelow < estHeight && aboveTop >= 12 ? aboveTop : belowTop
+    annotationComposerPos.value = {
+      top: `${Math.max(12, top)}px`,
+      left: `${left}px`,
+    }
+  }
+  annotationComposerVisible.value = true
+}
+
+function cancelAnnotationComposer() {
+  annotationComposerVisible.value = false
+  draftAnnotation.value = null
+  window.getSelection()?.removeAllRanges()
+}
+
+async function saveNewAnnotation({ color, content }) {
+  const draft = draftAnnotation.value
+  if (!draft || annotationSaving.value) return
+  annotationSaving.value = true
+  try {
+    const created = await annotationStore.add({
+      page: draft.page,
+      quote: draft.quote,
+      content,
+      color,
+      bbox: draft.bbox,
+      rects: draft.rects,
+    })
+    draftAnnotationColor.value = color
+    annotationComposerVisible.value = false
+    draftAnnotation.value = null
+    window.getSelection()?.removeAllRanges()
+
+    qaOpen.value = true
+    sideTab.value = 'annotations'
+    activeAnnotationId.value = created.id
+    if (window.innerWidth <= 860 && railMode.value !== 'hidden') toggleRail()
+
+    await nextTick()
+    const card = document.querySelector(`[data-annotation-id="${created.id}"]`)
+    card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    toast.info('已保存批注')
+  } catch (error) {
+    toast.error(error.message || '保存批注失败')
+  } finally {
+    annotationSaving.value = false
+  }
+}
+
+async function handleUpdateAnnotation({ id, content, color }) {
+  try {
+    await annotationStore.update(id, { content, color })
+    toast.info('批注已更新')
+  } catch (error) {
+    toast.error(error.message || '更新批注失败')
+  }
+}
+
+async function handleDeleteAnnotation(id) {
+  try {
+    await annotationStore.remove(id)
+    if (String(activeAnnotationId.value) === String(id)) activeAnnotationId.value = null
+    if (String(focusedAnnotation.value?.id) === String(id)) clearAnnotationPulse()
+    toast.info('已删除批注')
+  } catch (error) {
+    toast.error(error.message || '删除批注失败')
+  }
+}
+
+function jumpToAnnotation(ann) {
+  if (!ann || !isValidPage(ann.page)) return
+  if (immersive.value || window.innerWidth <= 860) qaOpen.value = false
+
+  const container = scrollContainer.value
+  if (!container) return
+  if (!returnAnchor.value) returnAnchor.value = captureAnchor(container)
+
+  const target = Number(ann.page)
+  const rects = getAnnotationRects(ann)
+  activeAnnotationId.value = ann.id
+
+  clearAnnotationPulse()
+  if (rects.length > 0) {
+    focusedAnnotation.value = {
+      id: ann.id,
+      page: target,
+      rects,
+      color: ann.color || 'yellow',
+      key: ++annotationPulseSeq,
+    }
+    annotationPulseTimer = setTimeout(() => {
+      focusedAnnotation.value = null
+    }, 2600)
+  }
+
+  const canvas = canvasEls.get(target)
+  const hasBbox = ann.bboxY0 != null && Number.isFinite(Number(ann.bboxY0))
+  if (canvas && hasBbox) {
+    const viewport = container.getBoundingClientRect()
+    const rect = canvas.getBoundingClientRect()
+    const x0 = Number.isFinite(Number(ann.bboxX0)) ? Number(ann.bboxX0) : 0
+    const x1 = Number.isFinite(Number(ann.bboxX1)) ? Number(ann.bboxX1) : 1
+    const y0 = Number(ann.bboxY0)
+    const centerX = (x0 + x1) / 2
+    const top = Math.max(
+      0,
+      container.scrollTop + rect.top + canvas.clientTop - viewport.top + y0 * canvas.clientHeight - 120
+    )
+    const left = Math.max(
+      0,
+      container.scrollLeft + rect.left + canvas.clientLeft - viewport.left + centerX * canvas.clientWidth - container.clientWidth / 2
+    )
+    currentPage.value = target
+    pageInput.value = target
+    container.scrollTo({ top, left, behavior: 'smooth' })
+  } else {
+    goToPage(target)
+    flashPage(target)
+  }
+
+  ensurePageReady(target)
+}
 
 let scrollRafId = 0
 
@@ -435,6 +734,10 @@ async function loadDocument() {
   currentPage.value = 1
   pageInput.value = 1
   clearCitationHighlight()
+  clearAnnotationPulse()
+  bookmarkOpen.value = false
+  annotationComposerVisible.value = false
+  draftAnnotation.value = null
 
   pageGeometry.clear()
   const epoch = renderEpoch
@@ -457,6 +760,8 @@ async function loadDocument() {
     }
     pdfDoc.value = doc
     pageCount.value = pdfDoc.value.numPages
+    bookmarkStore.load().catch(() => {})
+    annotationStore.load().catch(() => {})
     await nextTick()
     const saved = usingSample.value ? null : position.load().catch(() => null)
     await renderAllPages()
@@ -1074,6 +1379,7 @@ const selectedText = ref('')
 const selectionRange = ref(null)
 const explainBubbleVisible = ref(false)
 const explainBubbleStyle = ref({ top: '0px', left: '0px' })
+const canExplainSelection = computed(() => !isLowQualitySelection(selectedText.value))
 const explainPanelVisible = ref(false)
 const explainPanelStyle = ref({ top: '0px', left: '0px' })
 const explainLoading = ref(false)
@@ -1112,13 +1418,14 @@ function isLowQualitySelection(text) {
 }
 
 function handleSelection() {
-  if (explainLoading.value) return
+  if (explainLoading.value || annotationComposerVisible.value) return
 
   const sel = window.getSelection()
   const text = sel?.toString().trim() || ''
 
-  if (isLowQualitySelection(text)) {
+  if (!text) {
     explainBubbleVisible.value = false
+    pendingSelectionMeta.value = null
     return
   }
 
@@ -1126,19 +1433,49 @@ function handleSelection() {
   const anchorNode = sel.anchorNode
   if (!anchorNode) return
   const el = anchorNode.nodeType === 1 ? anchorNode : anchorNode.parentElement
-  if (!el?.closest('.text-layer')) return
+  const textLayer = el?.closest('.text-layer')
+  if (!textLayer) return
+
+  const pageEl = textLayer.closest('.page')
+  const pageNum = Number(pageEl?.dataset?.page) || currentPage.value
+  const range = sel.getRangeAt(0).cloneRange()
+  const rect = range.getBoundingClientRect()
+  const scrollRect = scrollContainer.value?.getBoundingClientRect()
+  if (!scrollRect || (rect.width === 0 && rect.height === 0)) return
+
+  const canvas = canvasEls.get(pageNum)
+  const { rects, bbox } = canvas
+    ? normalizeSelectionRects(
+        range.getClientRects(),
+        canvas.getBoundingClientRect(),
+        canvas.clientLeft,
+        canvas.clientTop,
+        canvas.clientWidth,
+        canvas.clientHeight
+      )
+    : { rects: [], bbox: null }
 
   selectedText.value = text
-  selectionRange.value = sel.getRangeAt(0).cloneRange()
+  selectionRange.value = range
+  pendingSelectionMeta.value = {
+    page: pageNum,
+    quote: text,
+    rects,
+    bbox,
+    anchorRect: rect,
+  }
 
-  // 计算气泡位置（选区上方居中）
-  const rect = sel.getRangeAt(0).getBoundingClientRect()
-  const scrollRect = scrollContainer.value?.getBoundingClientRect()
-  if (!scrollRect) return
+  // 计算气泡位置（选区上方居中，防溢出）
+  const centerX = rect.left - scrollRect.left + scrollContainer.value.scrollLeft + rect.width / 2
+  const clampedLeft = Math.min(
+    Math.max(96, centerX),
+    Math.max(96, scrollContainer.value.scrollWidth - 96)
+  )
+  const rawTop = rect.top - scrollRect.top + scrollContainer.value.scrollTop - 42
 
   explainBubbleStyle.value = {
-    top: `${rect.top - scrollRect.top + scrollContainer.value.scrollTop - 40}px`,
-    left: `${rect.left - scrollRect.left + scrollContainer.value.scrollLeft + rect.width / 2 - 90}px`,
+    top: `${Math.max(8, rawTop)}px`,
+    left: `${clampedLeft}px`,
   }
   explainBubbleVisible.value = true
 }
@@ -1215,8 +1552,15 @@ function closeExplainPanel() {
 }
 
 function handleDocumentMouseUp(e) {
-  // 点击浮层/气泡内不处理
-  if (e.target.closest('.explain-bubble') || e.target.closest('.explain-panel')) return
+  // 点击浮层/气泡/批注编辑框/书签面板内不处理
+  if (
+    e.target.closest('.explain-bubble') ||
+    e.target.closest('.explain-panel') ||
+    e.target.closest('.annotation-composer') ||
+    e.target.closest('.bookmark-popover')
+  ) {
+    return
+  }
   nextTick(() => handleSelection())
 }
 
@@ -1267,6 +1611,7 @@ onBeforeUnmount(() => {
   clearTimeout(lazyRenderTimer)
   pendingZoomDelta = 0
   clearCitationHighlight()
+  clearAnnotationPulse()
   renderTasks.forEach((task) => {
     try {
       task.cancel()
@@ -1350,9 +1695,24 @@ onBeforeUnmount(() => {
               <span>适应宽度</span>
             </button>
             <span class="chrome-divider"></span>
+            <BookmarkPopover
+              v-model:open="bookmarkOpen"
+              :bookmarks="bookmarks"
+              :current-page="currentPage"
+              :disabled="!pageCount || pdfLoading"
+              :saving="bookmarkSaving"
+              :immersive="immersive"
+              @add="handleAddBookmark"
+              @update="handleUpdateBookmark"
+              @delete="handleDeleteBookmark"
+              @jump="jumpToBookmark"
+            />
             <div ref="timerSlot" v-show="immersive"></div>
             <button class="tool ai-toggle" type="button" :aria-expanded="qaOpen"
-              :title="qaOpen ? '收起 AI 问答' : '展开 AI 问答'" aria-label="AI 问答" @click="toggleQa">AI</button>
+              :title="qaOpen ? '收起问答与批注栏' : '展开问答与批注栏'" aria-label="AI 问答与批注" @click="toggleQa">
+              <span>AI</span>
+              <span v-if="annotations.length > 0 && !qaOpen" class="ai-ann-dot" :title="`${annotations.length} 条批注`"></span>
+            </button>
             <button class="tool" type="button" :title="immersive ? '退出沉浸阅读 (Esc)' : '沉浸式阅读'"
               :disabled="!immersive && (pdfLoading || zooming || !pageCount)"
               :aria-label="immersive ? '退出全屏' : '沉浸式阅读'" @click="toggleFullscreen">
@@ -1370,6 +1730,7 @@ onBeforeUnmount(() => {
         <div class="reader-body">
           <ReaderPages v-if="pageCount && railMode !== 'hidden'" :count="pageCount" :current="currentPage"
             :rendered="renderedPages" :canvases="canvasEls" :thumbnails="railMode === 'thumbnails'"
+            :bookmarked-pages="bookmarksByPage"
             @toggle="railMode = railMode === 'numbers' ? 'thumbnails' : 'numbers'"
             @close="toggleRail" @jump="jumpFromRail" />
 
@@ -1408,6 +1769,7 @@ onBeforeUnmount(() => {
                   v-for="n in pageCount"
                   :key="n"
                   :ref="(el) => setPageEl(n, el)"
+                  :data-page="n"
                   class="page"
                   :class="{ 'page-flash': n === flashPageNumber }"
                 >
@@ -1416,7 +1778,72 @@ onBeforeUnmount(() => {
                     class="pdf-canvas"
                     :class="{ 'is-rendered': n <= renderedPages }"
                   ></canvas>
+                  <!-- 持久化批注高亮层 + 新建批注实时预览层（置于文字层下方、采用正片叠底保留原文清晰度） -->
+                  <div
+                    v-if="annotationsByPage.get(n)?.length || (draftAnnotation && draftAnnotation.page === n)"
+                    class="annotation-highlight-layer"
+                    aria-hidden="true"
+                  >
+                    <template v-for="ann in annotationsByPage.get(n) || []" :key="ann.id">
+                      <div
+                        v-for="(rect, ri) in getAnnotationRects(ann)"
+                        :key="`${ann.id}-${ri}`"
+                        class="annotation-highlight"
+                        :style="annotationRectStyle(rect, ann.color)"
+                      ></div>
+                    </template>
+                    <template v-if="draftAnnotation && draftAnnotation.page === n">
+                      <div
+                        v-for="(rect, di) in draftAnnotation.rects || []"
+                        :key="`draft-${di}`"
+                        class="annotation-highlight is-draft"
+                        :style="annotationRectStyle(rect, draftAnnotationColor)"
+                      ></div>
+                    </template>
+                  </div>
                   <div :ref="(el) => setTextLayerEl(n, el)" class="text-layer"></div>
+                  <!-- 页角书签视觉标记 -->
+                  <div v-if="bookmarksByPage.get(n)?.length" class="page-bookmark-tabs">
+                    <button
+                      v-for="bm in bookmarksByPage.get(n).slice(0, 3)"
+                      :key="bm.id"
+                      type="button"
+                      class="page-bookmark-tab"
+                      :style="{
+                        color: getBookmarkStyle(bm.style).color,
+                        background: getBookmarkStyle(bm.style).softBg,
+                        borderColor: getBookmarkStyle(bm.style).color,
+                      }"
+                      :title="`书签：${bm.title}`"
+                      :aria-label="`书签：${bm.title}`"
+                      @click.stop="bookmarkOpen = true"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          :d="getBookmarkStyle(bm.style).path"
+                          :fill="getBookmarkStyle(bm.style).strokeOnly ? 'none' : 'currentColor'"
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                  <!-- 批注跳转时的定位脉冲框 -->
+                  <div
+                    v-if="focusedAnnotation && focusedAnnotation.page === n"
+                    :key="focusedAnnotation.key"
+                    class="annotation-pulse-layer"
+                    aria-hidden="true"
+                  >
+                    <div
+                      v-for="(rect, fi) in focusedAnnotation.rects"
+                      :key="fi"
+                      class="annotation-pulse"
+                      :style="annotationRectStyle(rect, focusedAnnotation.color)"
+                    ></div>
+                  </div>
                   <!-- #41 引用 bbox 高亮层：百分比定位，随缩放/旋转页自动对齐 -->
                   <div
                     v-if="citationHighlight?.boxes.some(box => box.page === n)"
@@ -1442,10 +1869,26 @@ onBeforeUnmount(() => {
               class="explain-bubble"
               :style="explainBubbleStyle"
             >
-              <button class="explain-bubble-btn" @click.stop="runExplain('translate')">翻译</button>
-              <span class="explain-bubble-sep"></span>
-              <button class="explain-bubble-btn" @click.stop="runExplain('term')">解释</button>
+              <template v-if="canExplainSelection">
+                <button class="explain-bubble-btn" @click.stop="runExplain('translate')">翻译</button>
+                <span class="explain-bubble-sep"></span>
+                <button class="explain-bubble-btn" @click.stop="runExplain('term')">解释</button>
+                <span class="explain-bubble-sep"></span>
+              </template>
+              <button class="explain-bubble-btn is-annotate" @click.stop="openAnnotationComposer">批注</button>
             </div>
+
+            <!-- 新建批注编辑浮层 -->
+            <AnnotationComposer
+              :visible="annotationComposerVisible"
+              :quote="draftAnnotation?.quote || ''"
+              :page="draftAnnotation?.page || currentPage"
+              v-model:color="draftAnnotationColor"
+              :position="annotationComposerPos"
+              :saving="annotationSaving"
+              @submit="saveNewAnnotation"
+              @cancel="cancelAnnotationComposer"
+            />
 
             <!-- 解释结果浮层 -->
             <div
@@ -1491,18 +1934,41 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- 右：问答 -->
-          <aside v-show="qaOpen" class="qa-panel" aria-label="AI 问答侧栏">
-            <div class="qa-top">
-              <span class="qa-badge" aria-hidden="true">AI</span>
-              <div class="qa-meta">
-                <strong>问答</strong>
-                <span>{{ paper?.title || '基于当前论文回答' }}</span>
+          <!-- 右：问答 / 批注切换栏 -->
+          <aside v-show="qaOpen" class="qa-panel" aria-label="问答与批注侧栏">
+            <div class="qa-top side-tabs-bar">
+              <div class="side-tabs" role="tablist" aria-label="切换问答与批注">
+                <button
+                  type="button"
+                  role="tab"
+                  class="side-tab"
+                  :class="{ 'is-active': sideTab === 'qa' }"
+                  :aria-selected="sideTab === 'qa'"
+                  @click="sideTab = 'qa'"
+                >
+                  <span class="side-tab-badge" aria-hidden="true">AI</span>
+                  <span>问答</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="side-tab"
+                  :class="{ 'is-active': sideTab === 'annotations' }"
+                  :aria-selected="sideTab === 'annotations'"
+                  @click="sideTab = 'annotations'"
+                >
+                  <svg class="side-tab-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                  </svg>
+                  <span>批注</span>
+                  <span v-if="annotations.length > 0" class="side-tab-count">{{ annotations.length }}</span>
+                </button>
               </div>
-              <button type="button" class="close-qa" aria-label="收起 AI 问答" title="收起 AI 问答" @click="toggleQa">×</button>
+              <button type="button" class="close-qa" aria-label="收起侧栏" title="收起侧栏" @click="toggleQa">×</button>
             </div>
 
-            <div class="qa-legend" aria-label="引用框图例">
+            <template v-if="sideTab === 'qa'">
+              <div class="qa-legend" aria-label="引用框图例">
               <span class="cite-legend-item" title="bboxMode=precise：实线框，标出逐句精确范围">
                 <i class="cite-legend-swatch is-precise" aria-hidden="true"></i>
                 实线：精确引用
@@ -1655,6 +2121,17 @@ onBeforeUnmount(() => {
                 </svg>
               </button>
             </div>
+            </template>
+
+            <AnnotationPanel
+              v-else
+              :annotations="annotations"
+              :active-id="activeAnnotationId"
+              :loading="annotationStore.loading.value"
+              @jump="jumpToAnnotation"
+              @update="handleUpdateAnnotation"
+              @delete="handleDeleteAnnotation"
+            />
           </aside>
         </div>
 
@@ -1725,6 +2202,7 @@ onBeforeUnmount(() => {
 
 .reader-chrome {
   position: relative;
+  z-index: 35;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
@@ -1891,7 +2369,16 @@ onBeforeUnmount(() => {
 .close-qa { flex: none; margin-left: auto; font-size: 20px; width: 28px; color: var(--ink-3); }
 .close-qa:hover { color: var(--accent); }
 .back-library { order: -1; }
-.ai-toggle { font-weight: 650; font-size: 12px; }
+.ai-toggle { position: relative; font-weight: 650; font-size: 12px; }
+.ai-ann-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 .tool[aria-expanded="true"] { color: var(--accent-2); background: var(--accent-soft); }
 
 /* 画面 */
@@ -1973,6 +2460,7 @@ onBeforeUnmount(() => {
 
 .page {
   position: relative;
+  isolation: isolate;
   line-height: 0;
 }
 
@@ -1997,6 +2485,7 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 1px;
   left: 1px;
+  z-index: 5;
   overflow: hidden;
   line-height: 1;
   pointer-events: auto;
@@ -2004,6 +2493,98 @@ onBeforeUnmount(() => {
   --scale-round-x: 1px;
   --scale-round-y: 1px;
   transform-origin: top left;
+}
+
+/* 批注持久化高亮层：位于画布上方、文字层下方，正片叠底保持黑字锐利 */
+.annotation-highlight-layer {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  z-index: 2;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.annotation-highlight {
+  position: absolute;
+  border-radius: 2px;
+  background: var(--hl-fill);
+}
+
+.annotation-highlight.is-draft {
+  outline: 1px dashed var(--hl-border);
+}
+
+.annotation-pulse-layer {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  z-index: 16;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  pointer-events: none;
+}
+
+.annotation-pulse {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--hl-border);
+  border-radius: 3px;
+  box-shadow: 0 0 0 3px var(--hl-fill);
+  animation: annotation-pulse-fade 2.5s ease-out forwards;
+}
+
+@keyframes annotation-pulse-fade {
+  0%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .annotation-pulse {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+}
+
+/* 页角书签视觉标记 */
+.page-bookmark-tabs {
+  position: absolute;
+  top: 10px;
+  right: -4px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.page-bookmark-tab {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid;
+  border-right-width: 3px;
+  border-radius: 5px 2px 2px 5px;
+  box-shadow: var(--shadow-1);
+  pointer-events: auto;
+  transition: transform var(--dur-1) var(--ease);
+}
+
+.page-bookmark-tab:hover {
+  transform: translateX(-2px);
+}
+
+.page-bookmark-tab svg {
+  width: 13px;
+  height: 13px;
 }
 
 /* PDF.js 文字层内部仍以原始页为坐标系，旋转后与画布的左上角对齐。 */
@@ -2123,6 +2704,8 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: #1e2127;
   box-shadow: 0 10px 26px -10px rgb(0 0 0 / 60%);
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 
 .explain-bubble-btn {
@@ -2131,7 +2714,12 @@ onBeforeUnmount(() => {
   color: #f0eadc;
   font-size: 12px;
   line-height: 1.2;
-  transition: background var(--dur-1) var(--ease);
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+
+.explain-bubble-btn.is-annotate {
+  color: #ffd88a;
+  font-weight: 500;
 }
 
 .explain-bubble-btn:hover {
@@ -2249,10 +2837,87 @@ onBeforeUnmount(() => {
 .qa-top {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: none;
-  padding: 13px 15px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--line);
+}
+
+.side-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--paper-deep);
+}
+
+.side-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease);
+}
+
+.side-tab:hover {
+  color: var(--ink);
+}
+
+.side-tab.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgb(27 24 20 / 10%);
+}
+
+.side-tab-badge {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--serif);
+  font-size: 9px;
+}
+
+.side-tab-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.side-tab.is-active .side-tab-icon {
+  color: var(--accent);
+}
+
+.side-tab-count {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 17px;
+  text-align: center;
 }
 
 .qa-badge {
@@ -2821,7 +3486,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 6px 24px #0004;
   transition: opacity .2s, transform .2s;
 }
-.immersive .reader-chrome.idle:not(:hover, :has(:focus-visible, input:focus, select:focus, .pomodoro-panel, .pomodoro-bubble)) {
+.immersive .reader-chrome.idle:not(:hover, :has(:focus-visible, input:focus, select:focus, .pomodoro-panel, .pomodoro-bubble, .bookmark-popover)) {
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, 10px);
