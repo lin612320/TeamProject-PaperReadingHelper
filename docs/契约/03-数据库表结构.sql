@@ -292,33 +292,74 @@ CREATE INDEX IF NOT EXISTS idx_reading_session_paper
 
 
 -- ============================================================================
--- 表 4：annotation —— 批注与书签（**未启用**，保留位置）
--- Alpha/RC 都**不写**：RC 出口三条不含批注导出（`#166` 冻结时明确）
+-- 表 4：annotation —— 论文划词批注（支持原句、多行高亮坐标、颜色与批注正文）
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS annotation (
     id                BIGSERIAL    PRIMARY KEY,
-    user_id           BIGINT       NOT NULL DEFAULT 1,
+    user_id           BIGINT       NOT NULL DEFAULT 1
+                      REFERENCES users(id) ON DELETE CASCADE,
     paper_id          BIGINT       NOT NULL
                       REFERENCES papers(id) ON DELETE CASCADE,
 
     page              INT          NOT NULL CHECK (page >= 1),
-    content           TEXT         NOT NULL,                 -- 批注内容
-    color             VARCHAR(16)  NOT NULL DEFAULT 'yellow',-- 高亮颜色
+    quote             TEXT         NOT NULL DEFAULT '',      -- 划选原句
+    content           TEXT         NOT NULL DEFAULT '',      -- 批注内容
+    color             VARCHAR(16)  NOT NULL DEFAULT 'yellow',-- 高亮颜色（yellow/green/blue/pink/purple）
 
-    -- 批注位置：与 chunks 同坐标系（归一化 0~1），RC 阶段填充
+    -- 批注整体包围盒：与 chunks 同坐标系（归一化 0~1），用于跳转定位
     bbox_x0           DOUBLE PRECISION CHECK (bbox_x0 BETWEEN 0 AND 1),
     bbox_y0           DOUBLE PRECISION CHECK (bbox_y0 BETWEEN 0 AND 1),
     bbox_x1           DOUBLE PRECISION CHECK (bbox_x1 BETWEEN 0 AND 1),
     bbox_y1           DOUBLE PRECISION CHECK (bbox_y1 BETWEEN 0 AND 1),
 
+    -- 跨行高亮矩形数组（JSONB）：[{x0, y0, x1, y1}, ...]，归一化 0~1
+    rects             JSONB,
+
     created_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
-COMMENT ON TABLE annotation IS '批注与书签；Alpha 只建表不写入，RC 阶段实现';
+COMMENT ON TABLE  annotation       IS '论文划词批注（原句 + 高亮颜色 + 批注内容 + 归一化定位框）';
+COMMENT ON COLUMN annotation.quote IS '用户在 PDF 正文中划选的原句';
+COMMENT ON COLUMN annotation.rects IS '跨行高亮矩形数组 JSONB：[{x0,y0,x1,y1},...]，归一化 0~1';
+
+-- 存量库补列（幂等）
+ALTER TABLE annotation ADD COLUMN IF NOT EXISTS quote TEXT NOT NULL DEFAULT '';
+ALTER TABLE annotation ADD COLUMN IF NOT EXISTS rects JSONB;
 
 CREATE INDEX IF NOT EXISTS idx_annotation_paper_page
     ON annotation (paper_id, page);
+
+CREATE INDEX IF NOT EXISTS idx_annotation_user_paper_page
+    ON annotation (user_id, paper_id, page);
+
+
+-- ============================================================================
+-- 表 4b：bookmark —— 论文阅读书签（支持样式选择、自定义命名与页内偏移跳转）
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS bookmark (
+    id                BIGSERIAL        PRIMARY KEY,
+    user_id           BIGINT           NOT NULL DEFAULT 1
+                      REFERENCES users(id) ON DELETE CASCADE,
+    paper_id          BIGINT           NOT NULL
+                      REFERENCES papers(id) ON DELETE CASCADE,
+
+    page              INT              NOT NULL CHECK (page >= 1),
+    scroll_ratio      DOUBLE PRECISION NOT NULL DEFAULT 0 CHECK (scroll_ratio BETWEEN 0 AND 1),
+    title             TEXT             NOT NULL,
+    style             VARCHAR(32)      NOT NULL DEFAULT 'ribbon'
+                      CHECK (style IN ('ribbon', 'star', 'flag', 'pin', 'tag')),
+
+    created_at        TIMESTAMPTZ      NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ      NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE  bookmark              IS '论文阅读书签（自定义样式、名称、页码与页内位置）';
+COMMENT ON COLUMN bookmark.scroll_ratio IS '书签在目标页内的纵向偏移比例（0~1）';
+COMMENT ON COLUMN bookmark.style        IS '书签样式：ribbon/star/flag/pin/tag';
+
+CREATE INDEX IF NOT EXISTS idx_bookmark_user_paper_page
+    ON bookmark (user_id, paper_id, page, scroll_ratio);
 
 
 -- ============================================================================
@@ -468,6 +509,11 @@ CREATE TRIGGER trg_papers_updated_at
 DROP TRIGGER IF EXISTS trg_annotation_updated_at ON annotation;
 CREATE TRIGGER trg_annotation_updated_at
     BEFORE UPDATE ON annotation
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_bookmark_updated_at ON bookmark;
+CREATE TRIGGER trg_bookmark_updated_at
+    BEFORE UPDATE ON bookmark
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 
